@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Nginx Proxy Manager API Token Refresh
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15m
+Unit=npm-token-refresh.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,68 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      CERT_DIR: /app/certs
+      CA_DIR: /app/ca
+      CA_DOCKER_HOST: ${CA_DOCKER_HOST:-step-ca}
+      CA_TLS_HOST: ${CA_TLS_HOST:-step-ca.example.internal}
+      CA_PORT: ${CA_PORT:-9000}
+      CA_ROOT_CERT_FILE: ${CA_ROOT_CERT_FILE:-root_ca.crt}
+      CA_INTERMEDIATE_CERT_FILE: ${CA_INTERMEDIATE_CERT_FILE:-intermediate_ca.crt}
+      NPM_HOST: ${NPM_HOST:-nginx-proxy-manager}
+      NPM_PORT: ${NPM_PORT:-81}
+      DNS_HOST: ${DNS_HOST:-technitium-dns-server}
+      DNS_PORT: ${DNS_PORT:-53}
+      DNS_WEB_PORT: ${DNS_WEB_PORT:-5380}
+      DNS_TEST_NAME: ${DNS_TEST_NAME:-cert-manager.example.internal}
+      MANAGED_DOMAIN_SUFFIX: ${MANAGED_DOMAIN_SUFFIX:-example.internal}
+      HOST_AGENT_URL: ${HOST_AGENT_URL:-https://cert-manager-agent.example.internal:8765}
+      HOST_AGENT_CA_FILE: /app/ca/${CA_ROOT_CERT_FILE:-root_ca.crt}
+      HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
+      MANAGEMENT_TOKEN_FILE: /run/secrets/management-token
+    extra_hosts:
+      - "${HOST_AGENT_TLS_NAME:-cert-manager-agent.example.internal}:host-gateway"
+    secrets:
+      - source: host_agent_token
+        target: host-agent-token
+      - source: management_token
+        target: management-token
+    volumes:
+      - ${CERT_EXPORT_DIR:-./certs}:/app/certs:ro
+      - ${CA_CERT_DIR:-./ca}:/app/ca:ro
+    networks:
+      npm: {}
+      ca_dns: {}
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_MANAGED_DOMAIN_SUFFIX: ${MANAGED_DOMAIN_SUFFIX:-example.internal}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - npm
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  host_agent_token:
+    file: ${HOST_AGENT_TOKEN_FILE:?Set HOST_AGENT_TOKEN_FILE in .env}
+  management_token:
+    file: ${MANAGEMENT_TOKEN_FILE:?Set MANAGEMENT_TOKEN_FILE in .env}
+
+networks:
+  npm:
+    external: true
+    name: ${NPM_NETWORK_NAME:-nginx-proxy-manager_default}
+  ca_dns:
+    external: true
+    name: ${CA_NETWORK_NAME:-ca-dns}

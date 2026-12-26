@@ -1,0 +1,8 @@
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.key
+*.pem
+*.crt
+*.cer

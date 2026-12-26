@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+import hmac
+import json
+import os
+import re
+import secrets
+import signal
+import ssl
+import subprocess
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+PROJECT_DIR = Path(os.environ.get("CERT_MANAGER_DIR", Path(__file__).resolve().parents[1])).resolve()
+HOST = os.environ.get("HOST_AGENT_HOST", "127.0.0.1")
+PORT = int(os.environ.get("HOST_AGENT_PORT", "8765"))
+TOKEN_FILE = Path(os.environ.get("HOST_AGENT_TOKEN_FILE", PROJECT_DIR / "host-agent" / "api-token"))
+ADD_SCRIPT = Path(os.environ.get("ADD_DOMAIN_SCRIPT", PROJECT_DIR / "bin" / "npm-deploy" / "add-domain.sh"))
+REMOVE_SCRIPT = Path(os.environ.get("REMOVE_DOMAIN_SCRIPT", PROJECT_DIR / "bin" / "npm-deploy" / "remove-domain.sh"))
+TLS_CERT_FILE = Path(os.environ.get("HOST_AGENT_TLS_CERT_FILE", ""))
+TLS_KEY_FILE = Path(os.environ.get("HOST_AGENT_TLS_KEY_FILE", ""))
+DOMAIN_SUFFIX = os.environ.get("MANAGED_DOMAIN_SUFFIX", "example.internal").strip(".").lower()
+_DOMAIN_LABEL_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+if any(not _DOMAIN_LABEL_PATTERN.fullmatch(label) for label in DOMAIN_SUFFIX.split(".")):
+    raise RuntimeError("MANAGED_DOMAIN_SUFFIX must be a DNS suffix")
+DOMAIN_PATTERN = re.compile(
+    rf"^(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+{re.escape(DOMAIN_SUFFIX)}$"
+)
+MAX_BODY_SIZE = 4096
+MAX_LOG_CHARS = 60000
+JOB_RETENTION_SECONDS = 86400
+operation_lock = threading.Lock()
+jobs = {}
+jobs_lock = threading.Lock()
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def valid_domain(value):
+    return isinstance(value, str) and len(value) <= 253 and DOMAIN_PATTERN.fullmatch(value) is not None
+
+
+def send_json(handler, status, data):
+    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(payload)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(payload)
+
+
+def public_job(job):
+    return {k: v for k, v in job.items() if k != "process"}
+
+
+def append_log(job_id, line):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return
+        job["logs"] = (job["logs"] + line + "\n")[-MAX_LOG_CHARS:]
+        job["updated_at"] = utc_now()
+
+
+def collect_process_output(job_id, output):
+    try:
+        for line in output:
+            append_log(job_id, line.rstrip("\r\n"))
+    except OSError as error:
+        append_log(job_id, f"FEHLER beim Lesen der Prozessausgabe: {error}")
+    finally:
+        output.close()
+
+
+def run_job(job_id, action, domain):
+    with jobs_lock:
+        job = jobs[job_id]
+        job["status"] = "running"
+        job["started_at"] = utc_now()
+    append_log(job_id, f"[{utc_now()}] Auftrag gestartet: {action} {domain}")
+
+    script = ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT
+    timeout = 600 if action == "issue" else 120
+    if not script.is_file():
+        append_log(job_id, "FEHLER: Verwaltungsskript fehlt.")
+        with jobs_lock:
+            jobs[job_id].update(status="failed", success=False, finished_at=utc_now(), returncode=None)
+        return
+
+    try:
+        with operation_lock:
+            append_log(job_id, "Warte auf exklusiven Verwaltungszugriff …")
+            process = subprocess.Popen(
+                [str(script), domain],
+                stdin=subprocess.PIPE if action == "delete" else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                cwd=str(PROJECT_DIR),
+                shell=False,
+                start_new_session=True,
+            )
+            with jobs_lock:
+                jobs[job_id]["process"] = process
+            output_reader = threading.Thread(
+                target=collect_process_output,
+                args=(job_id, process.stdout),
+                daemon=True,
+            )
+            output_reader.start()
+            if action == "delete":
+                process.stdin.write(f"{domain}\n")
+                process.stdin.close()
+
+            timed_out = False
+            try:
+                returncode = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                returncode = process.wait(timeout=5)
+            output_reader.join(timeout=5)
+            if timed_out:
+                append_log(job_id, "FEHLER: Zeitüberschreitung; Prozessgruppe wurde beendet.")
+        success = returncode == 0
+        append_log(job_id, f"[{utc_now()}] Auftrag {'erfolgreich abgeschlossen' if success else 'fehlgeschlagen'} (Exit-Code {returncode}).")
+        with jobs_lock:
+            jobs[job_id].update(
+                status="completed" if success else "failed",
+                success=success,
+                returncode=returncode,
+                finished_at=utc_now(),
+            )
+    except Exception as error:
+        append_log(job_id, f"FEHLER im Host-Agent: {type(error).__name__}: {error}")
+        with jobs_lock:
+            jobs[job_id].update(status="failed", success=False, finished_at=utc_now(), error=str(error))
+
+
+class AgentHandler(BaseHTTPRequestHandler):
+    server_version = "CertificateHostAgent/2.0"
+
+    def log_message(self, fmt, *args):
+        print(f"[Host-Agent] {fmt % args}", flush=True)
+
+    def authorized(self):
+        try:
+            token = TOKEN_FILE.read_text().strip()
+        except OSError:
+            return False, "Token nicht verfügbar"
+        if not token:
+            return False, "Token nicht verfügbar"
+        expected = f"Bearer {token}"
+        if not hmac.compare_digest(self.headers.get("Authorization", ""), expected):
+            return False, "Nicht autorisiert"
+        return True, ""
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        match = re.fullmatch(r"/jobs/([A-Za-z0-9_-]{20,80})", parsed.path)
+        if not match:
+            send_json(self, 404, {"error": "Unbekannter Endpunkt"})
+            return
+        ok, message = self.authorized()
+        if not ok:
+            send_json(self, 401 if message == "Nicht autorisiert" else 500, {"error": message})
+            return
+        job_id = match.group(1)
+        with jobs_lock:
+            job = jobs.get(job_id)
+            if job:
+                result = public_job(job)
+            else:
+                result = None
+        if result is None:
+            send_json(self, 404, {"error": "Auftrag nicht gefunden"})
+        else:
+            send_json(self, 200, result)
+
+    def do_POST(self):
+        action = self.path.lstrip("/")
+        if action not in ("issue", "delete"):
+            send_json(self, 404, {"error": "Unbekannter Endpunkt"})
+            return
+        ok, message = self.authorized()
+        if not ok:
+            send_json(self, 401 if message == "Nicht autorisiert" else 500, {"error": message})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            send_json(self, 400, {"error": "Ungültige Anfragegröße"})
+            return
+        if length < 1 or length > MAX_BODY_SIZE:
+            send_json(self, 400, {"error": "Ungültige Anfragegröße"})
+            return
+        try:
+            body = json.loads(self.rfile.read(length))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            send_json(self, 400, {"error": "Ungültiges JSON"})
+            return
+        if not isinstance(body, dict) or set(body) != {"domain"}:
+            send_json(self, 400, {"error": "Erwartet wird ausschließlich domain"})
+            return
+        domain = body["domain"]
+        if not isinstance(domain, str):
+            send_json(self, 400, {"error": "Ungültige Domain"})
+            return
+        domain = domain.lower()
+        if not valid_domain(domain):
+            send_json(self, 400, {"error": "Nur einzelne Domains unter dem konfigurierten Suffix sind erlaubt"})
+            return
+        script = ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT
+        if not script.is_file() or not script.stat().st_mode & 0o111:
+            send_json(self, 500, {"error": "Verwaltungsskript fehlt oder ist nicht ausführbar"})
+            return
+
+        job_id = secrets.token_urlsafe(24)
+        job = {
+            "job_id": job_id, "domain": domain, "action": action,
+            "status": "queued", "success": None, "returncode": None,
+            "logs": f"[{utc_now()}] Auftrag angenommen.\n",
+            "created_at": utc_now(), "updated_at": utc_now(),
+            "started_at": None, "finished_at": None,
+        }
+        with jobs_lock:
+            cutoff = time.time() - JOB_RETENTION_SECONDS
+            # Keep recent in-memory jobs; avoid deleting active jobs.
+            for old_id, old_job in list(jobs.items()):
+                if old_job["status"] in ("completed", "failed") and old_job.get("_created_epoch", 0) < cutoff:
+                    jobs.pop(old_id, None)
+            job["_created_epoch"] = time.time()
+            jobs[job_id] = job
+        thread = threading.Thread(target=run_job, args=(job_id, action, domain), daemon=True)
+        thread.start()
+        send_json(self, 202, {"job_id": job_id, "status": "queued", "domain": domain, "action": action})
+
+
+if __name__ == "__main__":
+    if not TOKEN_FILE.is_file():
+        raise SystemExit("API-Token fehlt")
+    if not TLS_CERT_FILE.is_file() or not TLS_KEY_FILE.is_file():
+        raise SystemExit("TLS-Serverzertifikat oder privater TLS-Schlüssel fehlt")
+    if not ADD_SCRIPT.is_file() or not REMOVE_SCRIPT.is_file():
+        raise SystemExit("Verwaltungsskript fehlt")
+    if not ADD_SCRIPT.stat().st_mode & 0o111 or not REMOVE_SCRIPT.stat().st_mode & 0o111:
+        raise SystemExit("Verwaltungsskript ist nicht ausführbar")
+    tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+    tls_context.options |= ssl.OP_NO_COMPRESSION
+    tls_context.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
+    print(f"Certificate Host Agent startet auf {HOST}:{PORT}", flush=True)
+    server = ThreadingHTTPServer((HOST, PORT), AgentHandler)
+    server.socket = tls_context.wrap_socket(server.socket, server_side=True)
+    server.serve_forever()

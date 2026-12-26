@@ -1,0 +1,27 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+host-agent/api-token
+host-agent/token
+host-agent/credentials
+config/host-agent.env
+config/npm-deploy.env
+config/npm-credentials
+
+# Private keys, certificates, and CA material
+*.key
+*.pem
+*.p12
+*.pfx
+ca/*.crt
+certs/*.cer
+
+# Runtime and build artifacts
+.DS_Store
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+data/
+logs/

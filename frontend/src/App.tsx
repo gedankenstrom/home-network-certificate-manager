@@ -1,0 +1,634 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ShieldCheck, LayoutDashboard, Award, Server, RefreshCw, Settings,
+  Activity, Clock, LockKeyhole, AlertTriangle, CheckCircle2, XCircle, Trash2, Plus, ArrowLeft,
+} from "lucide-react";
+
+type ApiStatus = {
+  status: string;
+  name?: string;
+  application?: string;
+  version?: string;
+  mode?: string;
+};
+
+type Certificate = {
+  domain: string;
+  subject?: string | null;
+  issuer?: string | null;
+  not_before?: string;
+  not_after?: string;
+  days_remaining?: number;
+  status: "valid" | "warning" | "critical" | "expired" | "not_yet_valid" | "error";
+  sans?: string[];
+  error?: string;
+};
+
+type CertificateResponse = {
+  total: number;
+  valid: number;
+  warning: number;
+  critical: number;
+  expired: number;
+  errors: number;
+  certificates: Certificate[];
+};
+
+type CaCertificate = {
+  name: string;
+  subject?: string;
+  issuer?: string;
+  not_before?: string;
+  not_after?: string;
+  days_remaining?: number;
+  status: "valid" | "warning" | "critical" | "expired" | "not_yet_valid" | "error";
+  error?: string;
+};
+
+type CaCheck = {
+  reachable: boolean;
+  http_status?: number;
+  response_time_ms?: number;
+  error?: string;
+};
+
+type CaResponse = {
+  status: "ok" | "warning" | "critical" | "error";
+  checked_at: string;
+  health: CaCheck;
+  acme: CaCheck;
+  root_ca: CaCertificate;
+  intermediate_ca: CaCertificate;
+};
+
+type InfrastructureCheck = { reachable:boolean; http_status?:number; response_time_ms?:number; error?:string; };
+type InfrastructureResponse = {
+  status:"ok"|"warning"|"error"; checked_at:string;
+  nginx_proxy_manager:InfrastructureCheck; technitium_dns:InfrastructureCheck; technitium_web:InfrastructureCheck;
+};
+
+function formatDate(value?: string) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("de-DE", {
+    day: "2-digit", month: "2-digit", year: "numeric",
+  }).format(date);
+}
+
+function statusLabel(status: Certificate["status"]) {
+  switch (status) {
+    case "valid": return "Gültig";
+    case "warning": return "Warnung";
+    case "critical": return "Kritisch";
+    case "expired": return "Abgelaufen";
+    case "not_yet_valid": return "Noch nicht gültig";
+    default: return "Fehler";
+  }
+}
+
+function statusClass(status: Certificate["status"]) {
+  switch (status) {
+    case "valid": return "ok";
+    case "warning": return "warning";
+    case "critical":
+    case "expired":
+    case "error": return "error";
+    default: return "";
+  }
+}
+
+function caStatusLabel(status?: CaResponse["status"]) {
+  switch (status) {
+    case "ok": return "Alles in Ordnung";
+    case "warning": return "Warnung";
+    case "critical": return "Kritisch";
+    case "error": return "Nicht erreichbar";
+    default: return "Wird geprüft";
+  }
+}
+
+function caStatusClass(status?: CaResponse["status"]) {
+  switch (status) {
+    case "ok": return "ok";
+    case "warning": return "warning";
+    case "critical":
+    case "error": return "error";
+    default: return "";
+  }
+}
+
+function caCertificateStatusLabel(status?: CaCertificate["status"]) {
+  switch (status) {
+    case "valid": return "Gültig";
+    case "warning": return "Warnung";
+    case "critical": return "Kritisch";
+    case "expired": return "Abgelaufen";
+    case "not_yet_valid": return "Noch nicht gültig";
+    default: return "Fehler";
+  }
+}
+
+type ManagementStart = { job_id: string; status: "queued" | "running"; domain: string; action: "issue" | "delete" };
+type ManagementJob = {
+  job_id: string; domain: string; action: "issue" | "delete";
+  status: "queued" | "running" | "completed" | "failed";
+  success: boolean | null; returncode: number | null; logs: string;
+  created_at: string; updated_at: string; started_at?: string | null; finished_at?: string | null;
+  error?: string;
+};
+
+const domainSuffix = (import.meta.env.VITE_MANAGED_DOMAIN_SUFFIX || "example.internal").replace(/^\.+|\.+$/g, "").toLowerCase();
+const escapedDomainSuffix = domainSuffix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const domainPattern = new RegExp(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+${escapedDomainSuffix}$`);
+
+export default function App() {
+  const [page, setPage] = useState<"dashboard" | "certificates">("dashboard");
+  const [newDomain, setNewDomain] = useState("");
+  const [managementToken, setManagementToken] = useState("");
+  const [issueBusy, setIssueBusy] = useState(false);
+  const [deleteDomain, setDeleteDomain] = useState<string | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [actionMessage, setActionMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [currentJob, setCurrentJob] = useState<ManagementJob | null>(null);
+  const [api, setApi] = useState<ApiStatus | null>(null);
+  const [certificateData, setCertificateData] = useState<CertificateResponse | null>(null);
+  const [caData, setCaData] = useState<CaResponse | null>(null);
+  const [infrastructureData, setInfrastructureData] = useState<InfrastructureResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [caLoadError, setCaLoadError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    const [apiResult, certResult, caResult, infraResult] = await Promise.allSettled([
+      fetch("/api", { cache: "no-store" }),
+      fetch("/api/certificates", { cache: "no-store" }),
+      fetch("/api/ca", { cache: "no-store" }),
+      fetch("/api/infrastructure", { cache: "no-store" }),
+    ]);
+
+    try {
+      if (apiResult.status !== "fulfilled" || certResult.status !== "fulfilled") {
+        throw new Error("Die Zertifikatsdaten konnten nicht geladen werden.");
+      }
+      if (!apiResult.value.ok || !certResult.value.ok) {
+        throw new Error("Die API hat eine fehlerhafte Antwort geliefert.");
+      }
+
+      const apiJson: ApiStatus = await apiResult.value.json();
+      const certJson: CertificateResponse = await certResult.value.json();
+      setApi(apiJson);
+      setCertificateData(certJson);
+      setLastUpdated(new Date());
+      setLoadError(null);
+    } catch {
+      setApi(null);
+      setLoadError("Die Zertifikatsdaten konnten nicht geladen werden.");
+    } finally {
+      setLoading(false);
+    }
+
+    try {
+      if (caResult.status !== "fulfilled" || !caResult.value.ok) {
+        throw new Error("Die CA-Daten konnten nicht geladen werden.");
+      }
+      const caJson: CaResponse = await caResult.value.json();
+      setCaData(caJson);
+      setCaLoadError(null);
+    } catch {
+      setCaData(null);
+      setCaLoadError("Die Smallstep-Überwachung ist derzeit nicht erreichbar.");
+    }
+    try {
+      if (infraResult.status !== "fulfilled" || !infraResult.value.ok) throw new Error();
+      setInfrastructureData(await infraResult.value.json());
+    } catch { setInfrastructureData(null); }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+    const timer = window.setInterval(() => void loadData(), 60_000);
+    return () => window.clearInterval(timer);
+  }, [loadData]);
+
+  const certificates = certificateData?.certificates ?? [];
+
+  const watchJob = async (jobId: string): Promise<ManagementJob> => {
+    for (;;) {
+      const response = await fetch(`/api/manage/jobs/${encodeURIComponent(jobId)}`, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${managementToken}` },
+      });
+      const job = await response.json() as ManagementJob & { detail?: string };
+      if (!response.ok) throw new Error(job.detail || "Auftragsstatus konnte nicht geladen werden.");
+      setCurrentJob(job);
+      if (job.status === "completed" || job.status === "failed") return job;
+      await new Promise(resolve => window.setTimeout(resolve, 1200));
+    }
+  };
+
+  const startJob = async (action: "issue" | "delete", domain: string): Promise<ManagementJob> => {
+    if (!managementToken.trim()) throw new Error("Bitte den Verwaltungsschlüssel eingeben.");
+    const response = await fetch(`/api/manage/${action}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${managementToken}`,
+      },
+      body: JSON.stringify(action === "delete" ? { domain, confirmation: domain } : { domain }),
+    });
+    const result = await response.json() as ManagementStart & { detail?: string };
+    if (!response.ok || !result.job_id) {
+      throw new Error(result.detail || "Der Verwaltungsauftrag konnte nicht gestartet werden.");
+    }
+    const initial: ManagementJob = {
+      job_id: result.job_id, domain, action, status: "queued", success: null,
+      returncode: null, logs: "Auftrag angenommen …", created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    setCurrentJob(initial);
+    return watchJob(result.job_id);
+  };
+
+  const issueCertificate = async () => {
+    const domain = newDomain.trim().toLowerCase();
+    if (!domainPattern.test(domain) || domain === domainSuffix) {
+      setActionMessage({ kind: "error", text: `Bitte einen einzelnen Hostnamen wie ha.${domainSuffix} eingeben. Wildcards und externe Domains sind nicht erlaubt.` });
+      return;
+    }
+    setIssueBusy(true);
+    setActionMessage(null);
+    setCurrentJob(null);
+    try {
+      const job = await startJob("issue", domain);
+      if (!job.success) throw new Error(job.logs || job.error || "Zertifikat konnte nicht ausgestellt werden.");
+      setActionMessage({ kind: "success", text: `Zertifikat für ${domain} wurde erfolgreich ausgestellt.` });
+      setNewDomain("");
+      await loadData();
+    } catch (error) {
+      setActionMessage({ kind: "error", text: error instanceof Error ? error.message : "Unbekannter Fehler bei der Ausstellung." });
+    } finally { setIssueBusy(false); }
+  };
+
+  const removeCertificate = async () => {
+    if (!deleteDomain || deleteConfirmation.trim().toLowerCase() !== deleteDomain) return;
+    setDeleteBusy(true);
+    setActionMessage(null);
+    setCurrentJob(null);
+    try {
+      const domain = deleteDomain;
+      const job = await startJob("delete", domain);
+      if (!job.success) throw new Error(job.logs || job.error || "Zertifikat konnte nicht gelöscht werden.");
+      setActionMessage({ kind: "success", text: `Zertifikat für ${domain} wurde gelöscht.` });
+      setDeleteDomain(null);
+      setDeleteConfirmation("");
+      await loadData();
+    } catch (error) {
+      setActionMessage({ kind: "error", text: error instanceof Error ? error.message : "Unbekannter Fehler beim Löschen." });
+    } finally { setDeleteBusy(false); }
+  };
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon"><ShieldCheck size={25} /></div>
+          <div><strong>Home Network</strong><span>Certificate Manager</span></div>
+        </div>
+        <div className="nav-label">VERWALTUNG</div>
+        <nav>
+          <a href="#dashboard" className={page === "dashboard" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("dashboard"); setActionMessage(null); }}><LayoutDashboard size={18} /> Dashboard</a>
+          <a href="#certificates" className={page === "certificates" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("certificates"); setActionMessage(null); }}><Award size={18} /> Zertifikate</a>
+          <a><Server size={18} /> Certificate Authority</a>
+          <a><RefreshCw size={18} /> ACME &amp; Erneuerung</a>
+          <a><Activity size={18} /> Systemstatus</a>
+        </nav>
+        <div className="sidebar-bottom">
+          <a><Settings size={18} /> Einstellungen</a>
+          <div className="version">VERSION 0.3.0 · READ ONLY</div>
+        </div>
+      </aside>
+
+      <main className="main">
+        <header>
+          <div>
+            <div className="eyebrow">HOME NETWORK / PKI</div>
+            <h1>{page === "dashboard" ? "Dashboard" : "Zertifikate"}</h1>
+            <p>{page === "dashboard" ? "Überblick über deine interne Zertifikatsinfrastruktur." : "Einzelne interne Host-Zertifikate ausstellen und verwalten."}</p>
+          </div>
+          <div className="readonly"><LockKeyhole size={15} /> {page === "dashboard" ? "Monitoring" : "Verwaltung"}</div>
+        </header>
+
+        {page === "dashboard" ? (
+          <>
+        <section className="welcome">
+          <div>
+            <div className="welcome-label">PRIVATE CERTIFICATE INFRASTRUCTURE</div>
+            <h2>Deine PKI auf einen Blick.</h2>
+            <p>Zentrale Überwachung von Zertifikaten, CA und automatischer Erneuerung.</p>
+          </div>
+          <ShieldCheck className="welcome-icon" size={76} />
+        </section>
+
+        <div className="section-heading">
+          <h2>Übersicht</h2>
+          <span>{lastUpdated
+            ? `Letzte Aktualisierung: ${lastUpdated.toLocaleTimeString("de-DE")}`
+            : "Warte auf Datenerfassung"}</span>
+        </div>
+
+        <section className="stats">
+          <div className="stat">
+            <div className="stat-top"><span>Zertifikate</span><Award /></div>
+            <strong>{certificateData?.total ?? "—"}</strong>
+            <small>{loading ? "Daten werden geladen" : "Erkannte Zertifikate"}</small>
+          </div>
+          <div className="stat">
+            <div className="stat-top"><span>Gültig</span><CheckCircle2 /></div>
+            <strong>{certificateData?.valid ?? "—"}</strong>
+            <small>Ohne aktuellen Handlungsbedarf</small>
+          </div>
+          <div className="stat">
+            <div className="stat-top"><span>Warnungen / kritisch</span><AlertTriangle /></div>
+            <strong>{certificateData
+              ? certificateData.warning + certificateData.critical + certificateData.expired
+              : "—"}</strong>
+            <small>{certificateData
+              ? `${certificateData.warning} Warnung · ${certificateData.critical} kritisch · ${certificateData.expired} abgelaufen`
+              : "Ablaufstatus wird geprüft"}</small>
+          </div>
+          <div className="stat">
+            <div className="stat-top"><span>Systemstatus</span><Activity /></div>
+            <strong className={api ? "online" : ""}>{api ? "Online" : "Prüfung"}</strong>
+            <small>{api ? "Backend erreichbar" : "Backend-Verbindung prüfen"}</small>
+          </div>
+        </section>
+
+        {loadError && (
+          <div className="panel" role="alert" style={{ marginBottom: 20 }}>
+            <div className="panel-title"><XCircle /> Verbindungsproblem</div>
+            <p>{loadError}</p>
+          </div>
+        )}
+
+        <section className="lower-grid">
+          <div className="panel">
+            <div className="panel-title"><ShieldCheck /> Smallstep Certificate Authority</div>
+            {caLoadError ? (
+              <div className="empty" role="alert">
+                <XCircle size={27} />
+                <strong>CA-Daten nicht verfügbar</strong>
+                <span>{caLoadError}</span>
+              </div>
+            ) : !caData ? (
+              <div className="empty">
+                <Clock size={27} />
+                <strong>CA-Daten werden geladen</strong>
+                <span>Smallstep und ACME werden geprüft.</span>
+              </div>
+            ) : (
+              <>
+                <div className="infra-row">
+                  <span>Gesamtstatus</span>
+                  <b className={caStatusClass(caData.status)}>{caStatusLabel(caData.status)}</b>
+                </div>
+                <div className="infra-row">
+                  <span>CA Health</span>
+                  <b className={caData.health.reachable ? "ok" : "error"}>
+                    {caData.health.reachable
+                      ? `Online · ${caData.health.response_time_ms ?? "—"} ms`
+                      : "Nicht erreichbar"}
+                  </b>
+                </div>
+                <div className="infra-row">
+                  <span>ACME-Verzeichnis</span>
+                  <b className={caData.acme.reachable ? "ok" : "error"}>
+                    {caData.acme.reachable
+                      ? `Erreichbar · HTTP ${caData.acme.http_status ?? "—"}`
+                      : "Nicht erreichbar"}
+                  </b>
+                </div>
+                {[caData.root_ca, caData.intermediate_ca].map((cert) => (
+                  <div className="infra-row" key={cert.name}
+                    style={{ alignItems: "flex-start", gap: 12, paddingTop: 12, paddingBottom: 12 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: "block" }}>{cert.name}</strong>
+                      <small style={{ display: "block", marginTop: 4 }}>
+                        Ablauf: {formatDate(cert.not_after)}
+                        {typeof cert.days_remaining === "number"
+                          ? ` · noch ${cert.days_remaining.toLocaleString("de-DE")} Tage`
+                          : ""}
+                      </small>
+                    </div>
+                    <b className={statusClass(cert.status)} style={{ whiteSpace: "nowrap" }}>
+                      {caCertificateStatusLabel(cert.status)}
+                    </b>
+                  </div>
+                ))}
+                <small style={{ display: "block", marginTop: 14, opacity: 0.7 }}>
+                  Letzte Prüfung: {formatDate(caData.checked_at)} · {new Date(caData.checked_at).toLocaleTimeString("de-DE")}
+                </small>
+              </>
+            )}
+          </div>
+
+          <div className="panel">
+            <div className="panel-title"><Award /> Zertifikatsübersicht</div>
+            {loading && !certificateData ? (
+              <div className="empty"><Clock size={27} /><strong>Zertifikatsdaten werden geladen</strong><span>Die API wird abgefragt.</span></div>
+            ) : certificates.length === 0 ? (
+              <div className="empty"><Clock size={27} /><strong>Keine Zertifikate gefunden</strong><span>Bitte Backend und Zertifikatsverzeichnis prüfen.</span></div>
+            ) : (
+              <div style={{ maxHeight: 520, overflowY: "auto" }}>
+                {certificates.map((cert) => (
+                  <div className="infra-row" key={cert.domain}
+                    style={{ alignItems: "flex-start", gap: 12, paddingTop: 12, paddingBottom: 12 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ display: "block", overflowWrap: "anywhere" }}>{cert.domain}</strong>
+                      <small style={{ display: "block", marginTop: 4 }}>
+                        Ablauf: {formatDate(cert.not_after)}
+                        {typeof cert.days_remaining === "number" ? ` · noch ${cert.days_remaining} Tage` : ""}
+                      </small>
+                      <small style={{ display: "block", marginTop: 3, opacity: 0.75 }}>
+                        Aussteller: {cert.issuer ?? "Unbekannt"}
+                      </small>
+                    </div>
+                    <b className={statusClass(cert.status)} style={{ whiteSpace: "nowrap" }}>
+                      {statusLabel(cert.status)}
+                    </b>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="panel">
+            <div className="panel-title"><Server /> Infrastruktur</div>
+            <div className="infra-row"><span>FastAPI Backend</span><b className={api ? "ok" : ""}>{api ? "Verbunden" : "Nicht erreichbar"}</b></div>
+            <div className="infra-row">
+              <span>Smallstep CA</span>
+              <b className={caStatusClass(caData?.status)}>
+                {caData ? caStatusLabel(caData.status) : caLoadError ? "Fehler" : "Prüfung"}
+              </b>
+            </div>
+            <div className="infra-row"><span>Nginx Proxy Manager</span>
+              <b className={infrastructureData?.nginx_proxy_manager.reachable ? "ok" : infrastructureData ? "error" : ""}>
+                {infrastructureData ? infrastructureData.nginx_proxy_manager.reachable
+                  ? `Online · HTTP ${infrastructureData.nginx_proxy_manager.http_status ?? "—"}` : "Nicht erreichbar" : "Prüfung"}
+              </b></div>
+            <div className="infra-row"><span>Technitium DNS</span>
+              <b className={infrastructureData?.technitium_dns.reachable ? "ok" : infrastructureData ? "error" : ""}>
+                {infrastructureData ? infrastructureData.technitium_dns.reachable
+                  ? `Online · ${infrastructureData.technitium_dns.response_time_ms ?? "—"} ms` : "Nicht erreichbar" : "Prüfung"}
+              </b></div>
+            <div className="infra-row"><span>Technitium Webinterface</span>
+              <b className={infrastructureData?.technitium_web.reachable ? "ok" : infrastructureData ? "error" : ""}>
+                {infrastructureData ? infrastructureData.technitium_web.reachable
+                  ? `Online · HTTP ${infrastructureData.technitium_web.http_status ?? "—"}` : "Nicht erreichbar" : "Prüfung"}
+              </b></div>
+            <div className="infra-row">
+              <span>Zertifikatsdateien</span>
+              <b className={certificateData && certificateData.errors === 0 ? "ok" : ""}>
+                {certificateData ? `${certificateData.total - certificateData.errors}/${certificateData.total} OK` : "Prüfung"}
+              </b>
+            </div>
+            {certificateData && certificateData.errors > 0 && (
+              <div className="infra-row"><span>Lesefehler</span><b className="error">{certificateData.errors}</b></div>
+            )}
+            <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 8 }}>
+              <button type="button" onClick={() => void loadData()} style={{
+                display: "inline-flex", alignItems: "center", gap: 8,
+                border: "1px solid rgba(255,255,255,.16)", borderRadius: 8,
+                padding: "9px 12px", background: "transparent", color: "inherit", cursor: "pointer",
+              }}>
+                <RefreshCw size={15} /> Jetzt aktualisieren
+              </button>
+              <small>Automatisch alle 60 Sekunden</small>
+            </div>
+          </div>
+        </section>
+
+          </>
+        ) : (
+          <>
+            <div className="section-heading">
+              <h2>Host-Zertifikate verwalten</h2>
+              <span>{certificateData?.total ?? 0} erkannte Zertifikate</span>
+            </div>
+
+            <section className="panel" style={{ marginBottom: 20 }}>
+              <div className="panel-title"><Plus /> Neues Zertifikat ausstellen</div>
+              <p style={{ opacity: 0.75, marginTop: 0, lineHeight: 1.5 }}>
+                Es werden ausschließlich einzelne Hostnamen unter <strong>{domainSuffix}</strong> unterstützt, zum Beispiel <code>ha.{domainSuffix}</code>.
+                Wildcard-Zertifikate und externe Domains sind gesperrt. Für die Ausstellung muss bereits ein passender Proxy Host in Nginx Proxy Manager existieren.
+              </p>
+              <label style={{ display: "grid", gap: 7, marginBottom: 16, maxWidth: 480 }}>
+                <span style={{ fontSize: 13, opacity: 0.8 }}>Verwaltungsschlüssel</span>
+                <input
+                  type="password"
+                  value={managementToken}
+                  onChange={(event) => setManagementToken(event.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Bearer-Token eingeben"
+                  style={{ width: "100%", boxSizing: "border-box", border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "11px 12px", background: "rgba(255,255,255,.04)", color: "inherit" }}
+                />
+                <small>Der Schlüssel bleibt nur bis zum Neuladen dieser Seite im Arbeitsspeicher.</small>
+              </label>
+              <form onSubmit={(event) => { event.preventDefault(); void issueCertificate(); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
+                <label style={{ display: "grid", gap: 7, flex: "1 1 300px", minWidth: 0 }}>
+                  <span style={{ fontSize: 13, opacity: 0.8 }}>Vollständiger Hostname</span>
+                  <input value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder={`ha.${domainSuffix}`} autoComplete="off" spellCheck={false}
+                    style={{ width: "100%", boxSizing: "border-box", border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "11px 12px", background: "rgba(255,255,255,.04)", color: "inherit" }} />
+                </label>
+                <button type="submit" disabled={issueBusy || !newDomain.trim() || !managementToken.trim()} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, border: 0, borderRadius: 8, padding: "11px 16px", background: "#2563eb", color: "white", cursor: issueBusy ? "wait" : "pointer", opacity: issueBusy || !newDomain.trim() || !managementToken.trim() ? .6 : 1 }}>
+                  <Plus size={16} /> {issueBusy ? "Wird ausgestellt …" : "Zertifikat ausstellen"}
+                </button>
+              </form>
+            </section>
+
+            {currentJob && (
+              <section className="panel" style={{ marginBottom: 20 }}>
+                <div className="panel-title">
+                  <Activity />
+                  {currentJob.action === "issue" ? "Zertifikat wird ausgestellt" : "Zertifikat wird gelöscht"}
+                  <span style={{ marginLeft: "auto", fontSize: 12, opacity: .75 }}>
+                    {currentJob.status === "queued" ? "Warteschlange" :
+                     currentJob.status === "running" ? "Läuft" :
+                     currentJob.success ? "Abgeschlossen" : "Fehlgeschlagen"}
+                  </span>
+                </div>
+                <strong style={{ display: "block", marginBottom: 10 }}>{currentJob.domain}</strong>
+                <pre aria-live="polite" style={{
+                  margin: 0, padding: 14, maxHeight: 320, overflow: "auto",
+                  whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+                  borderRadius: 8, background: "rgba(0,0,0,.28)",
+                  fontSize: 12, lineHeight: 1.55, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
+                }}>{currentJob.logs || "Warte auf erste Ausgabe …"}</pre>
+              </section>
+            )}
+
+            {actionMessage && (
+              <div role="status" className="panel" style={{ marginBottom: 20, borderLeft: `3px solid ${actionMessage.kind === "success" ? "#22c55e" : "#ef4444"}` }}>
+                <div className="panel-title">{actionMessage.kind === "success" ? <CheckCircle2 /> : <AlertTriangle />} {actionMessage.kind === "success" ? "Aktion abgeschlossen" : "Aktion fehlgeschlagen"}</div>
+                <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{actionMessage.text}</p>
+              </div>
+            )}
+
+            <section className="panel">
+              <div className="panel-title"><Award /> Vorhandene Zertifikate</div>
+              {loading && !certificateData ? (
+                <div className="empty"><Clock size={27} /><strong>Zertifikate werden geladen</strong></div>
+              ) : certificates.length === 0 ? (
+                <div className="empty"><Award size={27} /><strong>Keine Zertifikate gefunden</strong><span>Nach der Ausstellung erscheinen Zertifikate hier.</span></div>
+              ) : (
+                <div style={{ overflowX: "auto" }}>
+                  {certificates.map((cert) => (
+                    <div className="infra-row" key={cert.domain} style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", paddingTop: 14, paddingBottom: 14 }}>
+                      <div style={{ minWidth: 180, flex: "1 1 220px" }}>
+                        <strong style={{ display: "block", overflowWrap: "anywhere" }}>{cert.domain}</strong>
+                        <small style={{ display: "block", marginTop: 4, opacity: .75 }}>Ablauf: {formatDate(cert.not_after)}{typeof cert.days_remaining === "number" ? ` · noch ${cert.days_remaining} Tage` : ""}</small>
+                      </div>
+                      <b className={statusClass(cert.status)} style={{ whiteSpace: "nowrap" }}>{statusLabel(cert.status)}</b>
+                      <button type="button" onClick={() => { setDeleteDomain(cert.domain); setDeleteConfirmation(""); }} style={{ display: "inline-flex", alignItems: "center", gap: 7, border: "1px solid rgba(239,68,68,.45)", borderRadius: 8, padding: "8px 11px", background: "transparent", color: "#ef7777", cursor: "pointer" }}>
+                        <Trash2 size={15} /> Löschen
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <button type="button" onClick={() => void loadData()} style={{ display: "inline-flex", alignItems: "center", gap: 8, border: "1px solid rgba(255,255,255,.16)", borderRadius: 8, padding: "9px 12px", background: "transparent", color: "inherit", cursor: "pointer" }}><RefreshCw size={15} /> Liste aktualisieren</button>
+                <small>Es werden nur Zertifikate angezeigt, die das Backend im Zertifikatsverzeichnis erkennt.</small>
+              </div>
+            </section>
+
+            {deleteDomain && (
+              <div role="dialog" aria-modal="true" aria-labelledby="delete-title" style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.68)", display: "grid", placeItems: "center", padding: 20 }}>
+                <div className="panel" style={{ width: "min(100%, 480px)", boxSizing: "border-box", boxShadow: "0 20px 70px rgba(0,0,0,.45)" }}>
+                  <div className="panel-title" id="delete-title"><AlertTriangle /> Zertifikat wirklich löschen?</div>
+                  <p>Das Zertifikat <strong>{deleteDomain}</strong> wird aus der Verwaltung entfernt. Die zugehörige Proxy-Host-Konfiguration bleibt bestehen.</p>
+                  <label style={{ display: "grid", gap: 7, margin: "18px 0" }}>
+                    <span style={{ fontSize: 13, opacity: .8 }}>Zur Bestätigung den Hostnamen exakt eingeben</span>
+                    <input value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} placeholder={deleteDomain} autoComplete="off" spellCheck={false}
+                      style={{ width: "100%", boxSizing: "border-box", border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "11px 12px", background: "rgba(255,255,255,.04)", color: "inherit" }} />
+                  </label>
+                  <div style={{ display: "flex", justifyContent: "end", gap: 10, flexWrap: "wrap" }}>
+                    <button type="button" disabled={deleteBusy} onClick={() => { setDeleteDomain(null); setDeleteConfirmation(""); }} style={{ border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "10px 14px", background: "transparent", color: "inherit", cursor: "pointer" }}>Abbrechen</button>
+                    <button type="button" disabled={deleteBusy || !managementToken.trim() || deleteConfirmation.trim().toLowerCase() !== deleteDomain} onClick={() => void removeCertificate()} style={{ display: "inline-flex", alignItems: "center", gap: 8, border: 0, borderRadius: 8, padding: "10px 14px", background: "#b91c1c", color: "white", cursor: "pointer", opacity: deleteBusy || !managementToken.trim() || deleteConfirmation.trim().toLowerCase() !== deleteDomain ? .5 : 1 }}>
+                      <Trash2 size={15} /> {deleteBusy ? "Wird gelöscht …" : "Endgültig löschen"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        <footer>Home Network Certificate Manager <span>·</span> Internal PKI Monitoring</footer>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,94 @@
+# Home Network Certificate Manager
+
+This is a release candidate for monitoring a private certificate authority and managing certificates through Nginx Proxy Manager. It is not yet a tested, general-purpose installer. Review the security notes and adapt every example to the target host before deploying it.
+
+## Components
+
+- A React dashboard served by Nginx.
+- A FastAPI backend that reads public certificate files and checks the CA, NPM, and DNS services.
+- A host agent that accepts authenticated certificate jobs and runs the supplied shell scripts.
+- Host-side `acme.sh` scripts that issue, deploy, and remove certificates.
+
+The dashboard reaches the backend through the frontend Nginx proxy. The backend and frontend join the NPM Docker network; the backend also joins the CA/DNS network. The host agent runs separately under systemd.
+
+## Requirements
+
+- Debian or another Linux host with Docker Engine and the Compose plugin.
+- Existing Docker networks that can reach Nginx Proxy Manager and the CA/DNS services.
+- Nginx Proxy Manager, Smallstep CA, and Technitium DNS configured for the chosen domain suffix.
+- On the host: Python 3, Bash, `curl`, `jq`, `openssl`, `acme.sh`, and the DNS plugin used by `acme.sh`.
+- A service account named `cert-manager` for the host agent and token refresh service, or adjusted systemd templates for another account.
+
+## Configure host directories and secrets
+
+Choose a domain suffix and use it consistently in `.env`, `/etc/cert-manager/host-agent.env`, and `/etc/cert-manager/npm-deploy.env`.
+
+Create the directories used by the examples, adjusting ownership if you use another service account:
+
+```bash
+sudo useradd --system --home-dir /var/lib/cert-manager --create-home --shell /usr/sbin/nologin cert-manager
+sudo install -d -o root -g cert-manager -m 0750 /etc/cert-manager /etc/cert-manager/ca
+sudo install -d -o cert-manager -g cert-manager -m 0750 /var/lib/cert-manager/acme /var/lib/cert-manager/certs /var/lib/cert-manager/npm-deploy
+```
+
+Provide the Smallstep root and intermediate **public certificates** in `/etc/cert-manager/ca/`. Do not put CA private keys in this project or in the container.
+
+Create two independent random secrets outside the checkout: one for backend-to-host-agent requests and one for dashboard management requests. For example, generate each value with `openssl rand -hex 32`, store it in its own file under `/etc/cert-manager/`, and set ownership and permissions so the host service can read the agent token while Docker can read both secret files. Keep the management token available to the intended operator; the UI asks for it on the certificate-management page. Never put either token in `.env`, source control, or logs.
+
+Create `/etc/cert-manager/npm-credentials` with `NPM_IDENTITY` and `NPM_SECRET` from a dedicated NPM account. Restrict it to the service account and root. The token refresh service reads this file and writes its bearer token to the configured token path.
+
+## Configure Docker services
+
+Copy `.env.example` to `.env`. Set the Docker network names, CA TLS hostname, service names, domain suffix, CA certificate directory, certificate export directory, and the two secret-file paths. Compose passes both secret files into the backend as read-only secrets. The host-side deployment script writes public service certificates into `CERT_EXPORT_DIR`, which is mounted read-only in the backend.
+
+The NPM network and CA/DNS network must already exist. The frontend is not published on a host port; configure an NPM proxy host to forward to `cert-manager-frontend:80` on the shared NPM network. Terminate browser HTTPS at NPM.
+
+## Deploy as a Portainer stack
+
+Use the root `compose.yaml` as the Portainer stack file; it is the same Compose definition used for command-line deployment. In Portainer, create a stack from the Git repository and set the Compose path to `compose.yaml`. Git deployment keeps the `backend/` and `frontend/` build contexts available to Portainer. The separate host agent remains a systemd service and is not part of this Docker stack.
+
+Set the deployment values from `.env.example` in Portainer's stack environment variables, or load a local `.env` file there. The token variables must contain paths to secret files on the Docker host. Do not enter token contents in Portainer or commit a real `.env` file. Before deployment, create the external Docker networks and host directories, and make sure the CA files and both token files exist at the configured paths.
+
+Portainer can also upload a Compose file, but this project uses local build contexts and a frontend configuration file. Use the Git repository deployment so those files are available to the stack.
+
+The host agent requires a TLS certificate and private key on the host. Configure `HOST_AGENT_TLS_CERT_FILE` and `HOST_AGENT_TLS_KEY_FILE` in `/etc/cert-manager/host-agent.env`; keep the private key outside the checkout and readable only by root and the service account. The certificate SAN must match `HOST_AGENT_TLS_NAME` and chain to the CA certificate mounted for the backend. The backend URL uses that DNS name, and Compose maps it to the Docker host gateway. Set `HOST_AGENT_HOST` to the matching host-side gateway address. Restrict port 8765 with the host firewall so only the backend network can reach it.
+
+Build and start the containers from this directory after configuring `.env` and creating the external networks and bind-mount directories:
+
+```bash
+cp .env.example .env
+docker compose config --quiet
+docker compose up -d --build
+```
+
+## Configure the host agent and token refresh timer
+
+Copy `config/host-agent.env.example` to `/etc/cert-manager/host-agent.env` and `config/npm-deploy.env.example` to `/etc/cert-manager/npm-deploy.env`. Set paths to the installed `acme.sh` executable, ACME home, certificate export directory, NPM URL, token file, NPM credentials file, ACME directory URL, and domain suffix. Ensure the service account can read the token and credentials and can write the ACME and certificate export directories.
+
+Install the systemd templates under the unit names without the `.example` suffix, then enable the services and timer:
+
+```bash
+sudo cp systemd/cert-manager-host-agent.service.example /etc/systemd/system/cert-manager-host-agent.service
+sudo cp systemd/npm-token-refresh.service.example /etc/systemd/system/npm-token-refresh.service
+sudo cp systemd/npm-token-refresh.timer.example /etc/systemd/system/npm-token-refresh.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer
+```
+
+The example host-agent unit uses `ProtectSystem=strict` and grants write access only to the example ACME and certificate export directories. Update `ReadWritePaths` if those directories differ.
+
+## Management API access
+
+`POST /api/manage/issue`, `POST /api/manage/delete`, and `GET /api/manage/jobs/{job_id}` require `Authorization: Bearer <management-token>`. The expected token is read from `MANAGEMENT_TOKEN_FILE`. The browser keeps the entered token in memory only and sends it only to the same-origin API. Read-only monitoring endpoints remain unauthenticated and expose certificate names, issuer/expiry data, and service status; restrict access to the dashboard at NPM if that information should remain private.
+
+The management credential is shared by operators and has no per-user roles or rate limiting. Use a long random token and deliver it through a secure channel. Serve the dashboard over HTTPS.
+
+## Release status and known limitations
+
+- The files in this directory are a sanitized source snapshot. Real tokens, CA certificates, issued certificates, Python bytecode, historical backups, and the local `heimdall.sh` test script are excluded.
+- The single bearer-token model is not a user or role system. No rate limiting or audit identity is implemented.
+- The host-agent link uses TLS with CA and hostname verification. Firewall access to port 8765 should still be restricted to the backend network.
+- Frontend dependencies are locked with `package-lock.json`, Python dependencies are locked with hashes in `backend/requirements.lock`, and the Docker base images are pinned to multi-platform digests.
+- The backend and frontend images built successfully on Debian 13. A host smoke check verified backend health, frontend delivery and proxying, TLS validation from backend to the host agent, and rejection of unauthenticated management requests. No certificate issue/delete job was run.
+- A fresh installation on a separate Debian system, firewall behavior, and the complete certificate lifecycle still need validation before calling this a stable release.
+- The MIT license identifies Björn as copyright holder. Confirm that this covers all code included in the release candidate before publication.

@@ -1,0 +1,23 @@
+[Unit]
+Description=Home Network Certificate Manager Host Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cert-manager
+Group=cert-manager
+WorkingDirectory=/opt/cert-manager
+EnvironmentFile=/etc/cert-manager/npm-deploy.env
+EnvironmentFile=/etc/cert-manager/host-agent.env
+ExecStart=/usr/bin/python3 /opt/cert-manager/host-agent/agent.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/cert-manager/acme /var/lib/cert-manager/certs
+
+[Install]
+WantedBy=multi-user.target
