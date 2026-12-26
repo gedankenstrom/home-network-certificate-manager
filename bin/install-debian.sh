@@ -65,9 +65,9 @@ tar -C "$PROJECT_DIR" \
   --exclude='config/host-agent.env' --exclude='config/npm-deploy.env' \
   --exclude='config/npm-credentials' \
   --exclude='*/__pycache__' --exclude='*/node_modules' --exclude='*/dist' \
-  -cf - backend frontend bin host-agent config systemd compose.yaml compose.lan.yaml .env.example README.md LICENSE \
+  -cf - backend frontend bin host-agent config systemd docs portainer compose.yaml compose.lan.yaml .env.example README.md LICENSE \
   | tar --no-same-owner -C "$INSTALL_DIR" -xf -
-for item in backend frontend bin host-agent config systemd; do
+for item in backend frontend bin host-agent config systemd docs portainer; do
   chown -R root:"$SERVICE_GROUP" "$INSTALL_DIR/$item"
   find "$INSTALL_DIR/$item" -type d -exec chmod 0750 {} +
   find "$INSTALL_DIR/$item" -type f -exec chmod u=rw,g=r,o= {} +
