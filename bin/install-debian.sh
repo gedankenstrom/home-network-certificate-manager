@@ -13,6 +13,18 @@ fail() {
 }
 
 [[ "$EUID" -eq 0 ]] || fail "Bitte mit sudo starten: sudo $0"
+
+if [[ "${1:-}" == "--complete" ]]; then
+  [[ $# -eq 1 ]] || fail "Verwendung: $0 --complete"
+  exec "$INSTALL_DIR/bin/complete-setup.sh"
+fi
+
+if [[ "${1:-}" == "--finish" ]]; then
+  shift
+  exec python3 "$INSTALL_DIR/bin/finish-setup.py" "$@"
+fi
+[[ $# -eq 0 ]] || fail "Verwendung: $0 [--complete | --finish [--check]]"
+
 [[ -r /etc/os-release ]] || fail "/etc/os-release fehlt. Debian 13 wird benötigt."
 # shellcheck disable=SC1091
 . /etc/os-release
@@ -44,14 +56,14 @@ tar -C "$PROJECT_DIR" \
   --exclude='config/host-agent.env' --exclude='config/npm-deploy.env' \
   --exclude='config/npm-credentials' \
   --exclude='*/__pycache__' --exclude='*/node_modules' --exclude='*/dist' \
-  -cf - backend frontend bin host-agent config systemd compose.yaml .env.example README.md LICENSE \
+  -cf - backend frontend bin host-agent config systemd compose.yaml compose.lan.yaml .env.example README.md LICENSE \
   | tar --no-same-owner -C "$INSTALL_DIR" -xf -
 for item in backend frontend bin host-agent config systemd; do
   chown -R root:"$SERVICE_GROUP" "$INSTALL_DIR/$item"
   find "$INSTALL_DIR/$item" -type d -exec chmod 0750 {} +
   find "$INSTALL_DIR/$item" -type f -exec chmod u=rw,g=r,o= {} +
 done
-for item in compose.yaml .env.example README.md LICENSE; do
+for item in compose.yaml compose.lan.yaml .env.example README.md LICENSE; do
   install -o root -g "$SERVICE_GROUP" -m 0640 "$PROJECT_DIR/$item" "$INSTALL_DIR/$item"
 done
 find "$INSTALL_DIR/bin" -type f \( -name '*.sh' -o -name '*.py' \) \
@@ -73,6 +85,9 @@ install_if_missing() {
     printf 'Vorlage installiert: %s\n' "$destination"
   fi
 }
+
+fresh_config=0
+[[ -e "$INSTALL_DIR/.env" ]] || fresh_config=1
 
 install_if_missing "$INSTALL_DIR/.env.example" "$INSTALL_DIR/.env" root "$SERVICE_GROUP" 0640
 install_if_missing "$INSTALL_DIR/config/host-agent.env.example" \
@@ -143,6 +158,13 @@ for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-
 done
 systemctl daemon-reload
 
+if [[ "$fresh_config" -eq 1 && -t 0 ]]; then
+  read -r -p "DNS-Zonen und Webadressen jetzt konfigurieren? [j/N]: " configure_now
+  if [[ "$configure_now" == j || "$configure_now" == J ]]; then
+    python3 "$INSTALL_DIR/bin/configure.py"
+  fi
+fi
+
 printf '\nGrundinstallation abgeschlossen. Dienste wurden noch nicht gestartet.\n'
 printf '1. Konfiguriere /etc/cert-manager/host-agent.env und npm-deploy.env.\n'
 printf '2. Trage NPM-Zugangsdaten in /etc/cert-manager/npm-credentials ein.\n'
@@ -151,3 +173,8 @@ printf '4. Prüfe /opt/cert-manager/.env und die externen Docker-Netze.\n'
 printf '5. Starte die Vorprüfung: sudo /opt/cert-manager/bin/doctor.sh\n'
 printf '6. Nach fehlerfreier Vorprüfung: Token-Refresh starten, danach Agent und beide Timer aktivieren.\n'
 printf '   Dashboard-Verwaltungstoken liegt unter dem MANAGEMENT_TOKEN_FILE-Pfad aus .env.\n'
+
+python3 "$INSTALL_DIR/bin/configure.py" --show-links
+
+printf '\nNach erfolgreichem Start aller Dienste: sudo /opt/cert-manager/bin/install-debian.sh --finish\n'
+printf 'Zum Starten und Abschließen nach der Konfiguration: sudo /opt/cert-manager/bin/install-debian.sh --complete\n'

@@ -15,7 +15,7 @@ The dashboard reaches the backend through the frontend Nginx proxy. The backend 
 
 - Debian or another Linux host with Docker Engine and the Compose plugin.
 - Existing Docker networks that can reach Nginx Proxy Manager and the CA/DNS services.
-- Nginx Proxy Manager, Smallstep CA, and Technitium DNS configured for the chosen domain suffix.
+- Nginx Proxy Manager, Smallstep CA, and Technitium DNS configured for the allowed DNS zones.
 - On the host: Python 3, Bash, `curl`, `jq`, `openssl`, `acme.sh`, and the DNS plugin used by `acme.sh`.
 - A service account named `cert-manager` for the host agent and token refresh service, or adjusted systemd templates for another account.
 
@@ -41,7 +41,7 @@ The preflight checks required commands, Compose syntax, configured Docker networ
 
 ## Configure host directories and secrets
 
-Choose a domain suffix and use it consistently in `.env`, `/etc/cert-manager/host-agent.env`, and `/etc/cert-manager/npm-deploy.env`.
+Choose the allowed DNS zones and use the same list in `.env`, `/etc/cert-manager/host-agent.env`, and `/etc/cert-manager/npm-deploy.env`.
 
 Create the directories used by the examples, adjusting ownership if you use another service account:
 
@@ -59,7 +59,7 @@ Create `/etc/cert-manager/npm-credentials` with `NPM_IDENTITY` and `NPM_SECRET` 
 
 ## Configure Docker services
 
-Copy `.env.example` to `.env`. Set the Docker network names, CA TLS hostname, service names, domain suffix, CA certificate directory, certificate export directory, and the two secret-file paths. Compose passes both secret files into the backend as read-only secrets. The host-side deployment script writes public service certificates into `CERT_EXPORT_DIR`, which is mounted read-only in the backend.
+Copy `.env.example` to `.env`. Set the Docker network names, CA TLS hostname, service names, domain suffix, CA certificate directory, certificate export directory, allowed DNS zones, and the two secret-file paths. Compose passes both secret files into the backend as read-only secrets. The host-side deployment script writes public service certificates into `CERT_EXPORT_DIR`, which is mounted read-only in the backend.
 
 The NPM network and CA/DNS network must already exist. The frontend is not published on a host port; configure an NPM proxy host to forward to `frontend:80` on the shared NPM network. `frontend` is the Compose service name and network alias. Terminate browser HTTPS at NPM.
 
@@ -83,7 +83,7 @@ docker compose up -d --build
 
 ## Configure the host agent and renewal timers
 
-Copy `config/host-agent.env.example` to `/etc/cert-manager/host-agent.env` and `config/npm-deploy.env.example` to `/etc/cert-manager/npm-deploy.env`. Set paths to the installed `acme.sh` executable, ACME home, certificate export directory, NPM URL, token file, NPM credentials file, ACME directory URL, and domain suffix. Ensure the service account can read the token and credentials and can write the ACME and certificate export directories.
+Copy `config/host-agent.env.example` to `/etc/cert-manager/host-agent.env` and `config/npm-deploy.env.example` to `/etc/cert-manager/npm-deploy.env`. Set paths to the installed `acme.sh` executable, ACME home, certificate export directory, NPM URL, token file, NPM credentials file, ACME directory URL, and allowed DNS zones. Ensure the service account can read the token and credentials and can write the ACME and certificate export directories.
 
 Install the systemd templates under the unit names without the `.example` suffix, then enable the services and timer:
 
@@ -151,3 +151,150 @@ The management credential is shared by operators and has no per-user roles or ra
 - The Debian bootstrap and preflight were exercised on that VM with existing custom configuration. The installer preserved the existing `.env`, host-agent and NPM settings; after enabling the configured timer, `doctor.sh` reported zero errors and zero warnings. A blank-host first setup still needs a separate verification.
 - The Debian bootstrap and preflight automate account, directory, token and systemd-template setup. Docker networks and external CA, DNS and NPM services must already exist; hostnames, credentials, CA files and TLS certificates still require operator configuration.
 - The MIT license identifies Björn as copyright holder. Confirm that this covers all code included in the release candidate before publication.
+
+### Mehrere DNS-Zonen
+
+Setze `MANAGED_DOMAIN_SUFFIXES` als kommagetrennte Liste in allen drei
+Konfigurationsdateien. Verwende dieselbe Liste in `/opt/cert-manager/.env`,
+`/etc/cert-manager/host-agent.env` und `/etc/cert-manager/npm-deploy.env`.
+
+```dotenv
+MANAGED_DOMAIN_SUFFIXES=home.arpa,example.org,lab.example.net
+```
+
+Erlaubt sind die Zonen selbst und ihre Unterdomains. Wildcards, IP-Adressen
+und Namen außerhalb dieser Zonen werden abgewiesen. Die bisherige Variable
+`MANAGED_DOMAIN_SUFFIX` bleibt als Rückfall für bestehende Installationen
+unterstützt. Eine gesetzte Liste hat Vorrang. Leere Listen sind ungültig.
+
+Die konfigurierte ACME-CA muss für jede Zone eine erfolgreiche DNS-01-Prüfung
+durchführen können. Der DNS-Anbieter muss die TXT-Einträge in den betreffenden
+Zonen verwalten können. Für die NPM-Bereitstellung muss ein passender
+Proxy-Host existieren.
+
+Nach einer Änderung den Host-Agent neu starten und das Compose-Backend
+neu erstellen. Die Shell-Skripte erhalten ihre Einstellung aus der
+NPM-/ACME-Umgebung. Prüfe anschließend die Installation mit
+`sudo /opt/cert-manager/bin/doctor.sh`. Das Dashboard lädt die erlaubten
+Zonen vom Backend zur Laufzeit.
+
+### Interactive DNS and service-link setup
+
+On a fresh interactive Debian installation, `bin/install-debian.sh` offers
+to configure the allowed DNS zones and browser URLs. Existing installations
+are preserved. Run the configuration separately at any time with
+
+```bash
+sudo /opt/cert-manager/bin/configure.py
+sudo /opt/cert-manager/bin/configure.py --show-links
+```
+
+Enter comma-separated zones such as `home.arpa,example.org` and optional
+browser URLs for the dashboard, Nginx Proxy Manager and Technitium DNS.
+The installer prints configured links at the end. The dashboard displays
+them under **Dienste öffnen**. URLs are stored in `/opt/cert-manager/.env`
+as `DASHBOARD_PUBLIC_URL`, `NPM_PUBLIC_URL` and `TECHNITIUM_PUBLIC_URL`.
+
+The configuration wizard writes the same zone list to the Compose,
+host-agent and NPM environment files. Create the corresponding DNS zones
+and proxy hosts in the external services. The wizard does not create them.
+After changing a running installation, restart the host agent and recreate
+the Compose backend to load the new settings, then run `doctor.sh`.
+Use addresses reachable from the operator's browser.
+
+### Optional LAN access
+
+The setup wizard can detect the IPv4 address of the host's default route.
+It offers to publish the dashboard on that address and generates the three
+browser links. This requires Debian's `iproute2` package. On an existing
+installation use
+
+```bash
+sudo /opt/cert-manager/bin/configure.py --detect-ipv4
+sudo /opt/cert-manager/bin/configure.py --enable-lan \
+  --dashboard-port 8080 --npm-port 81 --dns-port 5380
+cd /opt/cert-manager
+sudo docker compose up -d
+```
+
+The detection uses the default-route interface, excluding Docker bridges.
+The address is saved in `.env` at configuration time. Rerun
+`--enable-lan` and recreate the containers if DHCP changes the address.
+Omitted port options retain the configured ports.
+If the separate service project uses its own `.env`, synchronize the LAN
+variables after a change with
+`configure.py --enable-lan --services-env /path/to/services/.env`.
+This updates only the three LAN variables in that file. Recreate the affected
+containers in both projects afterwards.
+
+NPM and Technitium are separate deployments. Their web ports must also be
+published on the detected address. Adapt
+`config/compose.services.lan.yaml.example` to their actual Compose service
+names and existing port mappings. For example, with the adapted override:
+
+```bash
+sudo docker compose --env-file /opt/cert-manager/.env \
+  -f /path/to/services/compose.yaml \
+  -f /opt/cert-manager/config/compose.services.lan.yaml.example up -d
+```
+
+Preserve the other project's required environment settings when using
+`--env-file`. Existing wildcard bindings on the same host ports conflict
+with an additional LAN binding. Reuse an existing binding when appropriate.
+
+These web interfaces provide administrative access. Restrict access to trusted
+clients with a firewall and use HTTPS through a reverse proxy when available.
+The wizard does not change firewall rules or publish DNS port 53.
+
+### Abschluss und Zugangsdaten
+
+Nach der Grundinstallation und der Einrichtung der externen Dienste,
+CA-Zertifikate und Host-Agent-TLS-Dateien kann der Abschluss gestartet werden
+
+```bash
+sudo /opt/cert-manager/bin/install-debian.sh --complete
+```
+
+Der Abschluss startet den NPM-Token-Refresh, führt die Vorprüfung aus,
+aktiviert die systemd-Dienste und startet Compose. Nach erfolgreicher
+Laufzeitprüfung zeigt er im lokalen interaktiven Terminal die Dienstlinks,
+den Verwaltungsschlüssel, die hinterlegten NPM- und Technitium-Anmeldedaten
+sowie die internen API-Token an. Private TLS- und CA-Schlüssel werden nie
+angezeigt. Der NPM-API-Token wird regelmäßig erneuert.
+
+Der Konfigurationsdialog bietet optional an, NPM- und Technitium-Zugangsdaten
+zu hinterlegen. Technitium-Zugangsdaten werden ausschließlich für die
+Abschlussanzeige in `/etc/cert-manager/technitium-credentials` gespeichert
+(root, Modus 0600). Ohne Hinterlegung erscheint ein entsprechender Hinweis.
+Bei extern verwalteten Konten können die Zugangsdaten ausgelassen werden.
+
+Für eine erneute Anzeige nach erfolgreicher Installation
+
+```bash
+sudo /opt/cert-manager/bin/install-debian.sh --finish
+```
+
+Mit `--finish --check` wird ausschließlich geprüft. Die Anzeige mit
+Geheimnissen erfordert ein interaktives Terminal und wird nicht in eine
+umgeleitete Ausgabe geschrieben. Terminal-Scrollback und Bildschirmfreigaben
+können die Werte dennoch offenlegen.
+
+### Technitium-Servername bei Neuinstallationen
+
+Der Konfigurationsdialog schlägt `ns.<erste DNS-Zone>` vor. Aus
+`home.arpa` wird beispielsweise `ns.home.arpa`. Ein anderer vollständiger
+DNS-Name kann eingegeben werden. Die Vorgabe steht in
+`TECHNITIUM_SERVER_DOMAIN` in `/opt/cert-manager/.env`.
+
+Für einen **neuen** Technitium-Container kann die separate Compose-Datei
+`config/compose.technitium-init.yaml.example` verwendet werden. Den
+Servicenamen an das eigene Technitium-Projekt anpassen und den Wert
+`TECHNITIUM_SERVER_DOMAIN` in dessen Compose-Umgebung bereitstellen.
+Die Datei setzt `DNS_SERVER_DOMAIN`. Technitium liest diese Variable nur
+beim ersten Start ohne vorhandene DNS-Konfiguration.
+
+Bestehende Technitium-Installationen werden vom Certificate Manager nicht
+umbenannt. NS-/SOA-Einträge und den passenden A-/AAAA-Eintrag für den
+Nameserver separat prüfen und bei Bedarf in Technitium anlegen.
+
+Siehe [Technitium Docker-Umgebungsvariablen](https://github.com/TechnitiumSoftware/DnsServer/blob/master/DockerEnvironmentVariables.md).

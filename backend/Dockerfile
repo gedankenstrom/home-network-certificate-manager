@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
-COPY main.py .
+COPY main.py domain_policy.py service_links.py ./
 
 EXPOSE 8000
 

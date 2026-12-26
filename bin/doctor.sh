@@ -2,6 +2,7 @@
 set -uo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR" || exit 1
 FAILURES=0
 WARNINGS=0
 
@@ -134,14 +135,40 @@ else
   warn "Compose-Prüfungen übersprungen; .env oder Docker fehlt."
 fi
 
+# All three processes must enforce the same DNS-zone policy.
+read_zones() {
+  local file="$1" plural singular
+  plural="$(read_value "$file" MANAGED_DOMAIN_SUFFIXES || true)"
+  singular="$(read_value "$file" MANAGED_DOMAIN_SUFFIX || true)"
+  if grep -q '^MANAGED_DOMAIN_SUFFIXES=' "$file"; then
+    env -u MANAGED_DOMAIN_SUFFIX MANAGED_DOMAIN_SUFFIXES="$plural" \
+      python3 "$PROJECT_DIR/backend/domain_policy.py" --zones
+  else
+    env -u MANAGED_DOMAIN_SUFFIXES MANAGED_DOMAIN_SUFFIX="${singular:-example.internal}" \
+      python3 "$PROJECT_DIR/backend/domain_policy.py" --zones
+  fi
+}
+if [[ -r "$ENV_FILE" && -r "$HOST_ENV_FILE" && -r "$NPM_ENV_FILE" ]]; then
+  if backend_zones="$(read_zones "$ENV_FILE")" && host_zones="$(read_zones "$HOST_ENV_FILE")" && npm_zones="$(read_zones "$NPM_ENV_FILE")"; then
+    if [[ "$backend_zones" == "$host_zones" && "$host_zones" == "$npm_zones" ]]; then
+      ok "DNS-Zonen stimmen in Compose, Host-Agent und NPM überein"
+      [[ "$backend_zones" != "example.internal" ]] || warn "DNS-Zone verwendet noch den Beispielwert."
+    else
+      fail "DNS-Zonen in .env, host-agent.env und npm-deploy.env stimmen nicht überein."
+    fi
+  else
+    fail "Ungültige DNS-Zonen-Konfiguration."
+  fi
+fi
+
 if [[ -r "$HOST_ENV_FILE" ]]; then
   host="$(read_value "$HOST_ENV_FILE" HOST_AGENT_HOST || true)"
   port="$(read_value "$HOST_ENV_FILE" HOST_AGENT_PORT || true)"
   cert="$(read_value "$HOST_ENV_FILE" HOST_AGENT_TLS_CERT_FILE || true)"
   key="$(read_value "$HOST_ENV_FILE" HOST_AGENT_TLS_KEY_FILE || true)"
   agent_token="$(read_value "$HOST_ENV_FILE" HOST_AGENT_TOKEN_FILE || true)"
-  suffix="$(read_value "$HOST_ENV_FILE" MANAGED_DOMAIN_SUFFIX || true)"
   tls_name="$(read_value "$ENV_FILE" HOST_AGENT_TLS_NAME || true)"
+
   if [[ -z "$host" || "$host" == CHANGE_ME* || "$host" == 0.0.0.0 ]]; then
     fail "HOST_AGENT_HOST muss die vom Backend erreichbare Host-Gateway-Adresse enthalten."
   fi
@@ -149,8 +176,6 @@ if [[ -r "$HOST_ENV_FILE" ]]; then
   [[ -n "$cert" ]] || cert=/etc/cert-manager/host-agent.crt
   [[ -n "$key" ]] || key=/etc/cert-manager/host-agent.key
   [[ -n "$agent_token" ]] || agent_token=/etc/cert-manager/host-agent-token
-  [[ -n "$suffix" && "$suffix" != example.internal ]] \
-    || warn "MANAGED_DOMAIN_SUFFIX ist noch der Beispielwert oder fehlt."
 
   cert_ok=0
   if check_file "$cert" "Host-Agent-TLS-Zertifikat"; then

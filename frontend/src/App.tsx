@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ShieldCheck, LayoutDashboard, Award, Server, RefreshCw, Settings,
   Activity, Clock, LockKeyhole, AlertTriangle, CheckCircle2, XCircle, Trash2, Plus, ArrowLeft,
+  Globe, Network, ExternalLink,
 } from "lucide-react";
 
 type ApiStatus = {
@@ -138,13 +139,19 @@ type ManagementJob = {
   error?: string;
 };
 
-const domainSuffix = (import.meta.env.VITE_MANAGED_DOMAIN_SUFFIX || "example.internal").replace(/^\.+|\.+$/g, "").toLowerCase();
-const escapedDomainSuffix = domainSuffix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const domainPattern = new RegExp(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+${escapedDomainSuffix}$`);
+const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+function isAllowedDomain(domain: string, zones: string[]) {
+  const labels = domain.split(".");
+  return domain.length <= 253 && labels.length >= 2 && labels.every(label => dnsLabel.test(label))
+    && !/^\d+$/.test(labels[labels.length - 1])
+    && zones.some(zone => domain === zone || domain.endsWith("." + zone));
+}
 
 export default function App() {
   const [page, setPage] = useState<"dashboard" | "certificates">("dashboard");
   const [newDomain, setNewDomain] = useState("");
+  const [domainZones, setDomainZones] = useState<string[]>([]);
+  const [serviceLinks, setServiceLinks] = useState<{ name: string; url: string }[]>([]);
   const [managementToken, setManagementToken] = useState("");
   const [issueBusy, setIssueBusy] = useState(false);
   const [deleteDomain, setDeleteDomain] = useState<string | null>(null);
@@ -162,12 +169,26 @@ export default function App() {
   const [caLoadError, setCaLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    const [apiResult, certResult, caResult, infraResult] = await Promise.allSettled([
+    const [apiResult, certResult, caResult, infraResult, policyResult, linksResult] = await Promise.allSettled([
       fetch("/api", { cache: "no-store" }),
       fetch("/api/certificates", { cache: "no-store" }),
       fetch("/api/ca", { cache: "no-store" }),
       fetch("/api/infrastructure", { cache: "no-store" }),
+      fetch("/api/domain-policy", { cache: "no-store" }),
+      fetch("/api/service-links", { cache: "no-store" }),
     ]);
+
+    try {
+      if (linksResult.status !== "fulfilled" || !linksResult.value.ok) throw new Error();
+      const data = await linksResult.value.json() as { links: { name: string; url: string }[] };
+      setServiceLinks(Array.isArray(data.links) ? data.links.filter(link => link.name !== "Dashboard") : []);
+    } catch { setServiceLinks([]); }
+
+    try {
+      if (policyResult.status !== "fulfilled" || !policyResult.value.ok) throw new Error();
+      const policy = await policyResult.value.json() as { zones: string[] };
+      setDomainZones(Array.isArray(policy.zones) ? policy.zones : []);
+    } catch { setDomainZones([]); }
 
     try {
       if (apiResult.status !== "fulfilled" || certResult.status !== "fulfilled") {
@@ -254,8 +275,8 @@ export default function App() {
 
   const issueCertificate = async () => {
     const domain = newDomain.trim().toLowerCase();
-    if (!domainPattern.test(domain) || domain === domainSuffix) {
-      setActionMessage({ kind: "error", text: `Bitte einen einzelnen Hostnamen wie ha.${domainSuffix} eingeben. Wildcards und externe Domains sind nicht erlaubt.` });
+    if (!isAllowedDomain(domain, domainZones)) {
+      setActionMessage({ kind: "error", text: "Bitte einen gültigen Hostnamen aus einer erlaubten DNS-Zone eingeben." });
       return;
     }
     setIssueBusy(true);
@@ -331,6 +352,21 @@ export default function App() {
           </div>
           <ShieldCheck className="welcome-icon" size={76} />
         </section>
+
+        {serviceLinks.length > 0 && (
+          <section className="service-links" aria-label="Dienstlinks">
+            <div className="section-heading"><h2>Dienste öffnen</h2></div>
+            <div className="service-link-grid">
+              {serviceLinks.map(link => (
+                <a key={link.name} href={link.url} target="_blank" rel="noopener noreferrer" className="service-link">
+                  <Globe size={17} />
+                  <span><strong>{link.name}</strong><small>{link.url}</small></span>
+                  <ExternalLink size={15} className="service-link-arrow" />
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="section-heading">
           <h2>Übersicht</h2>
@@ -519,11 +555,36 @@ export default function App() {
             </div>
 
             <section className="panel" style={{ marginBottom: 20 }}>
-              <div className="panel-title"><Plus /> Neues Zertifikat ausstellen</div>
-              <p style={{ opacity: 0.75, marginTop: 0, lineHeight: 1.5 }}>
-                Es werden ausschließlich einzelne Hostnamen unter <strong>{domainSuffix}</strong> unterstützt, zum Beispiel <code>ha.{domainSuffix}</code>.
-                Wildcard-Zertifikate und externe Domains sind gesperrt. Für die Ausstellung muss bereits ein passender Proxy Host in Nginx Proxy Manager existieren.
-              </p>
+              <div className="issue-guide">
+                <div className="issue-heading">
+                  <div className="issue-icon"><Award size={22} /></div>
+                  <div>
+                    <div className="issue-eyebrow">Zertifikatsverwaltung</div>
+                    <h3>Neues Zertifikat ausstellen</h3>
+                  </div>
+                </div>
+                <p className="issue-description">Erstelle ein Zertifikat für einen einzelnen Hostnamen oder Zonennamen. Wildcards werden nicht unterstützt.</p>
+                <div className="issue-zones">
+                  <span><Globe size={15} /> Erlaubte DNS-Zonen</span>
+                  <div className="zone-tags">
+                    {domainZones.length ? domainZones.map(zone => <code key={zone}>{zone}</code>) : <span>Konfiguration nicht verfügbar</span>}
+                  </div>
+                </div>
+                <div className="issue-prerequisites">
+                  <div className="prerequisite-card">
+                    <div className="prerequisite-title"><Network size={17} /> Technitium DNS</div>
+                    <p>Die passende Zone unter <b>Zones</b> anlegen. Für den Hostzugriff einen A- oder AAAA-Eintrag mit der passenden IP-Adresse setzen.</p>
+                  </div>
+                  <div className="prerequisite-card">
+                    <div className="prerequisite-title"><Server size={17} /> Nginx Proxy Manager</div>
+                    <p>Vor der Ausstellung einen Proxy Host mit genau diesem Hostnamen anlegen.</p>
+                  </div>
+                </div>
+                <div className="issue-auto-note">
+                  <RefreshCw size={17} />
+                  <span><b>Automatische DNS-Prüfung</b> · Der Certificate Manager erstellt und entfernt den benötigten ACME-TXT-Eintrag selbst.</span>
+                </div>
+              </div>
               <label style={{ display: "grid", gap: 7, marginBottom: 16, maxWidth: 480 }}>
                 <span style={{ fontSize: 13, opacity: 0.8 }}>Verwaltungsschlüssel</span>
                 <input
@@ -540,10 +601,10 @@ export default function App() {
               <form onSubmit={(event) => { event.preventDefault(); void issueCertificate(); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
                 <label style={{ display: "grid", gap: 7, flex: "1 1 300px", minWidth: 0 }}>
                   <span style={{ fontSize: 13, opacity: 0.8 }}>Vollständiger Hostname</span>
-                  <input value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder={`ha.${domainSuffix}`} autoComplete="off" spellCheck={false}
+                  <input value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder={domainZones[0] ? `ha.${domainZones[0]}` : "Hostname"} autoComplete="off" spellCheck={false}
                     style={{ width: "100%", boxSizing: "border-box", border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "11px 12px", background: "rgba(255,255,255,.04)", color: "inherit" }} />
                 </label>
-                <button type="submit" disabled={issueBusy || !newDomain.trim() || !managementToken.trim()} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, border: 0, borderRadius: 8, padding: "11px 16px", background: "#2563eb", color: "white", cursor: issueBusy ? "wait" : "pointer", opacity: issueBusy || !newDomain.trim() || !managementToken.trim() ? .6 : 1 }}>
+                <button type="submit" disabled={issueBusy || !domainZones.length || !newDomain.trim() || !managementToken.trim()} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, border: 0, borderRadius: 8, padding: "11px 16px", background: "#2563eb", color: "white", cursor: issueBusy ? "wait" : "pointer", opacity: issueBusy || !domainZones.length || !newDomain.trim() || !managementToken.trim() ? .6 : 1 }}>
                   <Plus size={16} /> {issueBusy ? "Wird ausgestellt …" : "Zertifikat ausstellen"}
                 </button>
               </form>

@@ -9,6 +9,7 @@ fi
 
 DOMAIN="${1,,}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 NPM_URL="${NPM_URL:-http://127.0.0.1:81}"
 TOKEN_FILE="${NPM_TOKEN_FILE:-$HOME/.config/npm-deploy/token}"
 ACME="${ACME_BIN:-$HOME/.acme.sh/acme.sh}"
@@ -19,16 +20,12 @@ ACME_DNS_API="${ACME_DNS_API:-dns_technitium}"
 ACME_DNS_SLEEP="${ACME_DNS_SLEEP:-60}"
 ACME_KEY_LENGTH="${ACME_KEY_LENGTH:-ec-384}"
 ACME_CERT_DAYS="${ACME_CERT_DAYS:--30}"
-DOMAIN_SUFFIX="${MANAGED_DOMAIN_SUFFIX:-example.internal}"
-SUFFIX_REGEX="${DOMAIN_SUFFIX//./\\.}"
-LABEL_REGEX='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-DOMAIN_REGEX="^${LABEL_REGEX}(\\.${LABEL_REGEX})*\\.${SUFFIX_REGEX}$"
 ACME_DIR="${ACME_HOME}/${DOMAIN}_ecc"
 
-if [[ ! "$DOMAIN_SUFFIX" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$ || ! "$DOMAIN" =~ $DOMAIN_REGEX ]]; then
-    echo "FEHLER: Ungültige Domain oder Domain-Suffix." >&2
+python3 "$PROJECT_DIR/backend/domain_policy.py" "$DOMAIN" || {
+    echo "FEHLER: Domain liegt außerhalb der erlaubten DNS-Zonen." >&2
     exit 1
-fi
+}
 if [[ -z "$ACME_SERVER_URL" ]]; then
     echo "FEHLER: ACME_SERVER_URL muss konfiguriert sein." >&2
     exit 1

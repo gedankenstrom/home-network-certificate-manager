@@ -18,6 +18,10 @@ services:
       DNS_WEB_PORT: ${DNS_WEB_PORT:-5380}
       DNS_TEST_NAME: ${DNS_TEST_NAME:-cert-manager.example.internal}
       MANAGED_DOMAIN_SUFFIX: ${MANAGED_DOMAIN_SUFFIX:-example.internal}
+      MANAGED_DOMAIN_SUFFIXES: ${MANAGED_DOMAIN_SUFFIXES-${MANAGED_DOMAIN_SUFFIX:-example.internal}}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
+      NPM_PUBLIC_URL: ${NPM_PUBLIC_URL:-}
+      TECHNITIUM_PUBLIC_URL: ${TECHNITIUM_PUBLIC_URL:-}
       HOST_AGENT_URL: ${HOST_AGENT_URL:-https://cert-manager-agent.example.internal:8765}
       HOST_AGENT_CA_FILE: /app/ca/${CA_ROOT_CERT_FILE:-root_ca.crt}
       HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
@@ -41,8 +45,6 @@ services:
   frontend:
     build:
       context: ./frontend
-      args:
-        VITE_MANAGED_DOMAIN_SUFFIX: ${MANAGED_DOMAIN_SUFFIX:-example.internal}
     restart: unless-stopped
     depends_on:
       - backend
