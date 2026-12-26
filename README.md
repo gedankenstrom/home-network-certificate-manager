@@ -154,6 +154,22 @@ renews managed certificates when one third of their actual lifetime remains.
 `ACME_CERT_DAYS` controls the ACME client's renewal scheduling and does not
 override the CA's certificate validity policy.
 
+For a locally managed CA configuration file, the included helper previews
+and applies the same change to one named ACME provisioner. Use the actual
+host path to the CA configuration, and check which clients use the provisioner
+before applying it.
+
+```bash
+sudo /opt/cert-manager/bin/configure-step-ca-lifetime.py --ca-config /path/to/step/config/ca.json --provisioner acme
+sudo /opt/cert-manager/bin/configure-step-ca-lifetime.py --ca-config /path/to/step/config/ca.json --provisioner acme --apply
+```
+
+The helper saves a mode-0600 backup beside the file and preserves the original
+file owner and permissions. It does not restart the CA. Reload or restart the
+CA using its own service manager, then inspect the dates of a newly issued
+certificate. For a CA managed by a separate team or through remote provisioner
+management, make the change through its administration interface instead.
+
 ## Automatic certificate renewal
 
 Set `HOST_AGENT_TLS_NAME` to the same DNS name in `.env` and
