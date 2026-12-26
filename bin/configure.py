@@ -72,6 +72,18 @@ def suggested_dns_server_name(zones):
     return name
 
 
+def dns_server_name_default(zones, previous_zones, configured):
+    """Follow the first zone when the previous name was the suggested default."""
+    suggested = suggested_dns_server_name(zones)
+    if not configured:
+        return suggested
+    try:
+        previous_default = suggested_dns_server_name(previous_zones)
+    except ValueError:
+        previous_default = None
+    return suggested if configured == previous_default else configured
+
+
 def lan_values(values, address, dashboard_port, npm_port, dns_port):
     compose = values.get("COMPOSE_FILE", "")
     if compose not in ("", "compose.yaml", "compose.yaml:compose.lan.yaml"):
@@ -128,7 +140,7 @@ def configure():
             break
         except ValueError as error:
             print(error)
-    default_dns_name = values.get("TECHNITIUM_SERVER_DOMAIN") or suggested_dns_server_name(zones)
+    default_dns_name = dns_server_name_default(zones, current, values.get("TECHNITIUM_SERVER_DOMAIN"))
     while True:
         dns_name = input(f"Technitium-Servername für Neuinstallationen [{default_dns_name}]: ").strip().lower() or default_dns_name
         if valid_name(dns_name):
