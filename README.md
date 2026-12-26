@@ -69,6 +69,29 @@ sudo /opt/cert-manager/bin/doctor.sh
 
 The preflight checks required commands, Compose syntax, configured Docker networks, CA and agent certificate files, certificate/key matching, secret-file permissions, systemd state and NPM token access. If the stack is already running, it also checks the backend, CA and infrastructure endpoints. It never prints token or key contents. Fix all `[FEHLER]` results before enabling the systemd services or starting Compose.
 
+## Vorhandene Nginx- und DNS-Dienste
+
+Das Setup erkennt laufende Docker-Container mit den offiziellen Images für
+Nginx Proxy Manager, Technitium und Step-CA. Es schlägt bei eindeutiger Zuordnung
+deren vorhandene Docker-Netzwerke vor und verwendet passende Netzwerk-Aliase.
+Die Erkennung selbst verändert keine Container oder Netzwerke. Änderungen an
+Technitium-Zonen und DNS-Einträgen werden im Setup gesondert abgefragt.
+Der vorhandene Technitium-Servername bleibt standardmäßig erhalten. Bei mehreren passenden Netzwerken ist die Auswahl
+manuell erforderlich.
+
+Der Certificate Manager benötigt die Nginx-Proxy-Manager-API für Zertifikats-
+und Proxy-Host-Verwaltung. Ein eigenständig installierter Nginx ohne Proxy
+Manager kann als normaler Reverse Proxy verwendet werden, erhält hierüber
+jedoch keine automatischen Zertifikats-Deployments. Technitium auf dem Host
+oder einem anderen Rechner kann über seine erreichbare DNS- und Web-API-Adresse
+konfiguriert werden. Dafür müssen DNS, CA und die jeweilige API aus den
+benötigten Netzen erreichbar sein. Die Werte `DNS_HOST`, `DNS_PORT`,
+`DNS_WEB_PORT`, `NPM_HOST` und `NPM_PORT` lassen sich in `.env` anpassen.
+Die Technitium-API-Adresse wird als `Technitium_Server` in
+`/etc/cert-manager/npm-deploy.env` konfiguriert. Die externen Docker-Netzwerke
+`NPM_NETWORK_NAME` und `CA_NETWORK_NAME` müssen existieren. Netzwerkverbindungen
+bestehender Dienste werden vom Setup nicht eigenmächtig geändert.
+
 ## Configure host directories and secrets
 
 Choose the allowed DNS zones and use the same list in `.env`, `/etc/cert-manager/host-agent.env`, and `/etc/cert-manager/npm-deploy.env`.

@@ -15,6 +15,20 @@ spec.loader.exec_module(runtime)
 
 
 class RuntimeSetupTests(unittest.TestCase):
+    def test_existing_service_network_suggestions(self):
+        services = {
+            "npm": [{"name": "npm-1", "networks": {"proxy": {"Aliases": ["npm"]}}}],
+            "ca": [{"name": "ca-1", "networks": {"pki": {"Aliases": ["step-ca"]}}}],
+            "dns": [{"name": "dns-1", "networks": {"pki": {"Aliases": ["dns"]}}}],
+        }
+        self.assertEqual(runtime.suggested_network(services, ("npm",)), "proxy")
+        self.assertEqual(runtime.suggested_network(services, ("ca", "dns")), "pki")
+        self.assertEqual(runtime.suggested_host(services, "ca", "pki", "step-ca"), "step-ca")
+        self.assertEqual(runtime.suggested_host(services, "dns", "pki", "technitium-dns-server"), "dns-1")
+        services["dns"][0]["networks"]["other"] = {}
+        services["ca"][0]["networks"]["other"] = {}
+        self.assertEqual(runtime.suggested_network(services, ("ca", "dns")), "")
+
     def test_service_environment_drops_sudo_context(self):
         with patch.dict(os.environ, {"SUDO_USER": "operator", "SUDO_UID": "1000", "SHARED": "old"}):
             env = runtime.service_environment({"SHARED": "new"})
@@ -102,6 +116,7 @@ class RuntimeSetupTests(unittest.TestCase):
                  patch.object(runtime.os, "isatty", return_value=True), \
                  patch.object(runtime.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
                  patch.object(runtime, "acme_ready", return_value=True), \
+                 patch.object(runtime, "discover_services", return_value={}), \
                  patch.object(runtime, "ask", side_effect=lambda label, default="": default or "ns.home.arpa"), \
                  patch.object(runtime, "dns_api", side_effect=dns_api), \
                  patch.object(runtime.getpass, "getpass", side_effect=AssertionError("Unexpected password prompt")):
