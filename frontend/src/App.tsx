@@ -328,7 +328,7 @@ export default function App() {
         </nav>
         <div className="sidebar-bottom">
           <a><Settings size={18} /> Einstellungen</a>
-          <div className="version">VERSION 0.4.0</div>
+          <div className="version">VERSION 0.5.0-rc.1</div>
         </div>
       </aside>
 
