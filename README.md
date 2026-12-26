@@ -1,6 +1,6 @@
 # Home Network Certificate Manager
 
-This is a release candidate for monitoring a private certificate authority and managing certificates through Nginx Proxy Manager. It is not yet a tested, general-purpose installer. Review the security notes and adapt every example to the target host before deploying it.
+This is a release candidate for monitoring a private certificate authority and managing certificates through Nginx Proxy Manager. The application and certificate lifecycle have been exercised on a fresh Debian 13 test VM, but installation still requires manual configuration. Review the security notes and adapt every example to the target host before deploying it.
 
 ## Components
 
@@ -41,7 +41,7 @@ Create `/etc/cert-manager/npm-credentials` with `NPM_IDENTITY` and `NPM_SECRET` 
 
 Copy `.env.example` to `.env`. Set the Docker network names, CA TLS hostname, service names, domain suffix, CA certificate directory, certificate export directory, and the two secret-file paths. Compose passes both secret files into the backend as read-only secrets. The host-side deployment script writes public service certificates into `CERT_EXPORT_DIR`, which is mounted read-only in the backend.
 
-The NPM network and CA/DNS network must already exist. The frontend is not published on a host port; configure an NPM proxy host to forward to `cert-manager-frontend:80` on the shared NPM network. Terminate browser HTTPS at NPM.
+The NPM network and CA/DNS network must already exist. The frontend is not published on a host port; configure an NPM proxy host to forward to `frontend:80` on the shared NPM network. `frontend` is the Compose service name and network alias. Terminate browser HTTPS at NPM.
 
 ## Deploy as a Portainer stack
 
@@ -89,6 +89,6 @@ The management credential is shared by operators and has no per-user roles or ra
 - The single bearer-token model is not a user or role system. No rate limiting or audit identity is implemented.
 - The host-agent link uses TLS with CA and hostname verification. Firewall access to port 8765 should still be restricted to the backend network.
 - Frontend dependencies are locked with `package-lock.json`, Python dependencies are locked with hashes in `backend/requirements.lock`, and the Docker base images are pinned to multi-platform digests.
-- The backend and frontend images built successfully on Debian 13. A host smoke check verified backend health, frontend delivery and proxying, TLS validation from backend to the host agent, and rejection of unauthenticated management requests. No certificate issue/delete job was run.
-- A fresh installation on a separate Debian system, firewall behavior, and the complete certificate lifecycle still need validation before calling this a stable release.
+- On a fresh Debian 13 test VM, the complete lifecycle was exercised: CA and DNS checks, host-agent TLS, ACME DNS-01 issuance, NPM import and proxy deployment, verified HTTPS responses, and certificate deletion. The test exposed that deleting an attached NPM certificate required first removing its SSL association. The current working tree updates the delete script to remove that association while preserving the proxy host; this change still needs an integration retest before a new release is tagged.
+- Installation is not yet one-command: Docker networks and external CA, DNS and NPM services must already exist, and host certificates, tokens, systemd units and environment files still require manual setup. A guided Debian installer and preflight checker remain useful follow-up work for a stable release.
 - The MIT license identifies Björn as copyright holder. Confirm that this covers all code included in the release candidate before publication.

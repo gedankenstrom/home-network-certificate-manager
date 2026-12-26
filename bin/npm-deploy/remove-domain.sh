@@ -54,10 +54,7 @@ echo "Gefundenes NPM-Zertifikat: ID $CERT_ID"
 echo "Prüfe, ob ein Proxy-Host dieses Zertifikat verwendet..."
 HOSTS="$(api_get "/api/nginx/proxy-hosts")" || fail "NPM-Proxy-Host-Liste konnte nicht gelesen werden."
 USERS="$(jq --argjson id "$CERT_ID" '[.[] | select(.certificate_id == $id) | {id, domain_names}]' <<<"$HOSTS")"
-if [[ "$(jq 'length' <<<"$USERS")" != "0" ]]; then
-  echo "$USERS" | jq .
-  fail "Das Zertifikat wird noch von mindestens einem Proxy-Host verwendet. Erst dort die Zertifikatszuordnung entfernen."
-fi
+HOST_IDS="$(jq -r --argjson id "$CERT_ID" '.[] | select(.certificate_id == $id) | .id' <<<"$HOSTS")"
 
 ACME_DIR="$ACME_HOME/${DOMAIN}_ecc"
 EXPORT_FILE="$CERT_EXPORT_DIR/${DOMAIN}.cer"
@@ -75,11 +72,61 @@ echo "  Domain:             $DOMAIN"
 echo "  NPM-Zertifikats-ID: $CERT_ID"
 echo "  ACME-Verzeichnis:   $ACME_DIR"
 echo "  Dashboard-Export:   $EXPORT_FILE"
-echo "  Proxy-Hosts:        bleiben erhalten (sofern vorhanden)"
+if [[ -n "$HOST_IDS" ]]; then
+  echo "  Proxy-Hosts:        bleiben erhalten; HTTPS-Zuordnung wird entfernt"
+  echo "$USERS" | jq .
+else
+  echo "  Proxy-Hosts:        keine Zuordnung zu diesem Zertifikat"
+fi
 echo
 echo "ACHTUNG: Die Löschung kann nicht rückgängig gemacht werden."
 read -r -p "Zum endgültigen Löschen exakt '$DOMAIN' eingeben: " CONFIRM
 [[ "$CONFIRM" == "$DOMAIN" ]] || fail "Bestätigung stimmt nicht überein. Abbruch."
+
+if [[ -n "$HOST_IDS" ]]; then
+  echo "Entferne die Zertifikatszuordnung von den betroffenen Proxy-Hosts..."
+  while IFS= read -r HOST_ID; do
+    [[ -n "$HOST_ID" ]] || continue
+    HOST="$(api_get "/api/nginx/proxy-hosts/$HOST_ID")" \
+      || fail "Proxy-Host $HOST_ID konnte nicht gelesen werden."
+    CURRENT_CERT_ID="$(jq -r '.certificate_id // 0' <<<"$HOST")"
+    if [[ "$CURRENT_CERT_ID" != "$CERT_ID" ]]; then
+      echo "Proxy-Host $HOST_ID verwendet das Zertifikat nicht mehr; überspringe ihn."
+      continue
+    fi
+
+    CONFIG="$(jq -c '{
+      domain_names,
+      forward_scheme,
+      forward_host,
+      forward_port,
+      access_list_id,
+      certificate_id: 0,
+      ssl_forced: false,
+      caching_enabled,
+      block_exploits,
+      advanced_config,
+      allow_websocket_upgrade,
+      http2_support: false,
+      hsts_enabled: false,
+      hsts_subdomains: false,
+      locations,
+      enabled,
+      trust_forwarded_proto
+    }' <<<"$HOST")"
+    UPDATED_HOST="$(curl -fsS -X PUT \
+      "${AUTH[@]}" \
+      -H "Content-Type: application/json" \
+      --data-binary "$CONFIG" \
+      "$NPM_URL/api/nginx/proxy-hosts/$HOST_ID")" \
+      || fail "SSL-Zuordnung von Proxy-Host $HOST_ID konnte nicht entfernt werden. Zertifikat und Dateien wurden behalten."
+    jq -e --argjson id "$HOST_ID" \
+      '.id == $id and .certificate_id == 0 and .ssl_forced == false' \
+      <<<"$UPDATED_HOST" >/dev/null \
+      || fail "NPM hat das Entfernen der SSL-Zuordnung für Proxy-Host $HOST_ID nicht bestätigt. Zertifikat und Dateien wurden behalten."
+    echo "Proxy-Host $HOST_ID bleibt bestehen; SSL-Zertifikat wurde gelöst."
+  done <<<"$HOST_IDS"
+fi
 
 if [[ -d "$ACME_DIR" ]]; then
   echo "Trage Zertifikat aus der acme.sh-Erneuerungsverwaltung aus..."
@@ -104,4 +151,4 @@ echo "  NPM-Zertifikat: ID $CERT_ID gelöscht"
 echo "  acme.sh: Erneuerung ausgetragen"
 echo "  ACME-Dateien: entfernt"
 echo "  Dashboard-Export: entfernt"
-echo "  Proxy-Hosts: nicht verändert"
+echo "  Proxy-Hosts: erhalten; HTTPS für diese Zertifikatszuordnung deaktiviert"
