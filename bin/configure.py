@@ -127,7 +127,7 @@ def enable_lan(args):
     print("NPM- und Technitium-Webports in deren Compose-Konfiguration für diese Adresse freigeben.")
 
 
-def configure():
+def configure(runtime_setup=False):
     if not sys.stdin.isatty():
         raise SystemExit("Interaktive Eingabe erforderlich.")
     values = read_values(ENV)
@@ -179,11 +179,11 @@ def configure():
     print("DNS-Zonen:", zones)
     for link in public_links(links):
         print(f"  {link['name']}: {link['url']}")
-    npm = prompt_credentials("Nginx Proxy Manager", "NPM_IDENTITY", "NPM_SECRET")
-    dns = prompt_credentials("Technitium DNS", "TECHNITIUM_USERNAME", "TECHNITIUM_PASSWORD")
+    npm = None if runtime_setup else prompt_credentials("Nginx Proxy Manager", "NPM_IDENTITY", "NPM_SECRET")
+    dns = None if runtime_setup else prompt_credentials("Technitium DNS", "TECHNITIUM_USERNAME", "TECHNITIUM_PASSWORD")
     if input("Konfiguration speichern? [j/N]: ").strip().lower() not in ("j", "ja"):
         print("Keine Änderungen gespeichert.")
-        return
+        raise SystemExit(1)
     for path in ZONE_FILES:
         update_values(path, {"MANAGED_DOMAIN_SUFFIXES": zones,
                              **({**links, **lan, "TECHNITIUM_SERVER_DOMAIN": dns_name} if path == ENV else {})})
@@ -206,6 +206,7 @@ if __name__ == "__main__":
     parser.add_argument("--show-links", action="store_true")
     parser.add_argument("--detect-ipv4", action="store_true")
     parser.add_argument("--enable-lan", action="store_true")
+    parser.add_argument("--runtime-setup", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--dashboard-port", type=int)
     parser.add_argument("--npm-port", type=int)
     parser.add_argument("--dns-port", type=int)
@@ -219,4 +220,4 @@ if __name__ == "__main__":
     elif args.enable_lan:
         enable_lan(args)
     else:
-        configure()
+        configure(args.runtime_setup)

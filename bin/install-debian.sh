@@ -19,18 +19,26 @@ if [[ "${1:-}" == "--complete" ]]; then
   exec "$INSTALL_DIR/bin/complete-setup.sh"
 fi
 
+if [[ "${1:-}" == "--setup" ]]; then
+  [[ $# -eq 1 ]] || fail "Verwendung: $0 --setup"
+  [[ -t 0 && -t 1 ]] || fail "Setup nur im interaktiven Terminal möglich."
+  python3 "$INSTALL_DIR/bin/configure.py" --runtime-setup
+  python3 "$INSTALL_DIR/bin/setup-runtime.py" --configure
+  exec "$INSTALL_DIR/bin/complete-setup.sh"
+fi
+
 if [[ "${1:-}" == "--finish" ]]; then
   shift
   exec python3 "$INSTALL_DIR/bin/finish-setup.py" "$@"
 fi
-[[ $# -eq 0 ]] || fail "Verwendung: $0 [--complete | --finish [--check]]"
+[[ $# -eq 0 ]] || fail "Verwendung: $0 [--setup | --complete | --finish [--check]]"
 
 [[ -r /etc/os-release ]] || fail "/etc/os-release fehlt. Debian 13 wird benötigt."
 # shellcheck disable=SC1091
 . /etc/os-release
 [[ "${ID:-}" == "debian" ]] || fail "Unterstützt wird Debian. Erkannt: ${PRETTY_NAME:-unbekannt}"
 
-for command_name in python3 curl jq openssl docker systemctl flock runuser; do
+for command_name in python3 curl jq openssl docker systemctl flock runuser git tar ip; do
   command -v "$command_name" >/dev/null 2>&1 \
     || fail "$command_name fehlt. Installiere die Debian-Voraussetzungen und starte den Installer erneut."
 done
@@ -158,14 +166,14 @@ for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-
 done
 systemctl daemon-reload
 
-if [[ "$fresh_config" -eq 1 && -t 0 ]]; then
-  read -r -p "DNS-Zonen und Webadressen jetzt konfigurieren? [j/N]: " configure_now
+printf '\nGrundinstallation abgeschlossen. Dienste wurden noch nicht gestartet.\n'
+if [[ "$fresh_config" -eq 1 && -t 0 && -t 1 ]]; then
+  read -r -p "Geführtes Setup jetzt starten? [j/N]: " configure_now
   if [[ "$configure_now" == j || "$configure_now" == J ]]; then
-    python3 "$INSTALL_DIR/bin/configure.py"
+    exec "$INSTALL_DIR/bin/install-debian.sh" --setup
   fi
 fi
-
-printf '\nGrundinstallation abgeschlossen. Dienste wurden noch nicht gestartet.\n'
+printf 'Geführtes Setup fortsetzen mit: sudo /opt/cert-manager/bin/install-debian.sh --setup\n'
 printf '1. Konfiguriere /etc/cert-manager/host-agent.env und npm-deploy.env.\n'
 printf '2. Trage NPM-Zugangsdaten in /etc/cert-manager/npm-credentials ein.\n'
 printf '3. Lege öffentliche CA-Zertifikate sowie Host-Agent-Zertifikat und Schlüssel ab.\n'

@@ -116,7 +116,7 @@ def sync_agent():
         key_pub = run(["openssl", "pkey", "-in", str(staged_key), "-passin", "pass:", "-pubout"])
         if cert_pub != key_pub:
             raise ValueError("Zertifikat und Schlüssel passen nicht zusammen")
-        if cert_path.read_bytes() == cert and key_path.read_bytes() == key:
+        if cert_path.is_file() and key_path.is_file() and cert_path.read_bytes() == cert and key_path.read_bytes() == key:
             print("Agent-Zertifikat unverändert.", flush=True)
             return
         for path in (staged_cert, staged_key):

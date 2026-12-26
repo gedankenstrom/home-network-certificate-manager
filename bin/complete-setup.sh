@@ -5,7 +5,8 @@ set -Eeuo pipefail
 [[ -t 0 && -t 1 ]] || { echo "Abschluss nur im interaktiven Terminal möglich." >&2; exit 1; }
 cd /opt/cert-manager
 
-# External CA, DNS, NPM and the host-agent TLS files must already be configured.
+# Prepare the ACME client and initial agent certificate before preflight.
+python3 ./bin/setup-runtime.py --prepare
 systemctl start npm-token-refresh.service
 ./bin/doctor.sh
 systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer cert-manager-renew.timer
