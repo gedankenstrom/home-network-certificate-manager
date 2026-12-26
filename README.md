@@ -130,6 +130,30 @@ sudo systemctl enable --now cert-manager-host-agent.service npm-token-refresh.ti
 
 The example host-agent unit uses `ProtectSystem=strict` and grants write access only to the example ACME and certificate export directories. Update `ReadWritePaths` if those directories differ.
 
+## Certificate lifetime with Smallstep
+
+The CA determines the validity period of newly issued certificates. To use
+180 days (approximately six months), set the claims on the ACME provisioner
+used by this installation. For a locally managed `ca.json`, merge the following
+into that provisioner's existing `claims` object:
+
+```json
+{
+  "defaultTLSCertDuration": "4320h",
+  "maxTLSCertDuration": "4320h"
+}
+```
+
+Preserve the other provisioner settings, back up the CA configuration securely,
+and reload or restart `step-ca` after the change. If remote provisioner
+management is enabled, update the provisioner through the CA administration
+interface instead. This affects all clients using that provisioner.
+Existing certificates retain their original expiry until reissued. The manager
+renews managed certificates when one third of their actual lifetime remains.
+
+`ACME_CERT_DAYS` controls the ACME client's renewal scheduling and does not
+override the CA's certificate validity policy.
+
 ## Automatic certificate renewal
 
 Set `HOST_AGENT_TLS_NAME` to the same DNS name in `.env` and
