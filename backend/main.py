@@ -33,10 +33,12 @@ CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
+APP_VERSION = "0.4.0-rc.1"
+
 app = FastAPI(
     title="Home Network Certificate Manager",
     description="Zentrale Verwaltung und Überwachung der Home-Network-PKI",
-    version="0.3.0"
+    version=APP_VERSION
 )
 
 
@@ -295,7 +297,7 @@ def health():
     return {
         "status": "ok",
         "application": "Home Network Certificate Manager",
-        "version": "0.3.0"
+        "version": APP_VERSION
     }
 
 
