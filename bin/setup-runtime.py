@@ -227,7 +227,7 @@ def configure():
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             print("Vorhandene Docker-Netze:")
             print(command(["docker", "network", "ls", "--format", "{{.Name}}"]).stdout.decode().strip())
-            name = ask(key, suggestions[key] or name)
+            name = ask(key, suggestions[key] or "")
             if not name:
                 raise ValueError("Docker-Netzwerk fehlt.")
         networks[key] = name

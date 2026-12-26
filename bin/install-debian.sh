@@ -22,6 +22,7 @@ fi
 if [[ "${1:-}" == "--setup" ]]; then
   [[ $# -eq 1 ]] || fail "Verwendung: $0 --setup"
   [[ -t 0 && -t 1 ]] || fail "Setup nur im interaktiven Terminal möglich."
+  python3 "$INSTALL_DIR/bin/provision-services.py" --choose
   python3 "$INSTALL_DIR/bin/configure.py" --runtime-setup
   python3 "$INSTALL_DIR/bin/setup-runtime.py" --configure
   exec "$INSTALL_DIR/bin/complete-setup.sh"

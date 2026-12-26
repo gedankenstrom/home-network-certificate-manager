@@ -53,8 +53,10 @@ def worker():
                     continue
                 print("Erneuere:", name, flush=True)
                 pending.touch(mode=0o600, exist_ok=True)
+                bundle = os.environ.get("CA_BUNDLE", "")
+                ca_args = ["--ca-bundle", bundle] if bundle else []
                 result = subprocess.run(
-                    [acme, "--home", str(home), "--config-home", str(home),
+                    [acme, "--home", str(home), "--config-home", str(home), *ca_args,
                      "--renew", "--force", "--ecc", "-d", name],
                     env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     timeout=600)

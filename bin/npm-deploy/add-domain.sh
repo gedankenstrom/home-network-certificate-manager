@@ -69,7 +69,12 @@ if [[ ! -s "${ACME_DIR}/${DOMAIN}.cer" ||
       ! -s "${ACME_DIR}/ca.cer" ]]; then
     echo "Stelle Zertifikat über Smallstep aus..."
 
-    "$ACME" --home "$ACME_HOME" --config-home "$ACME_HOME" --issue \
+    CA_ARGS=()
+    if [[ -n "${CA_BUNDLE:-}" ]]; then
+        [[ -r "$CA_BUNDLE" ]] || { echo "FEHLER: CA-Bundle fehlt." >&2; exit 1; }
+        CA_ARGS=(--ca-bundle "$CA_BUNDLE")
+    fi
+    "$ACME" --home "$ACME_HOME" --config-home "$ACME_HOME" "${CA_ARGS[@]}" --issue \
         --server "$ACME_SERVER_URL" \
         --dns "$ACME_DNS_API" \
         --dnssleep "$ACME_DNS_SLEEP" \
