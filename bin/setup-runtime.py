@@ -64,6 +64,15 @@ def acme_ready(binary, home):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+def service_environment(*values):
+    env = {**os.environ, **dict(item for mapping in values for item in mapping.items())}
+    for key in list(env):
+        if key.startswith("SUDO_"):
+            del env[key]
+    env.update(HOME="/var/lib/cert-manager", USER="cert-manager", LOGNAME="cert-manager")
+    return env
+
+
 def ask(label, default=""):
     value = input(f"{label}" + (f" [{default}]" if default else "") + ": ").strip()
     return value or default
@@ -295,7 +304,7 @@ def prepare():
         if npm.get("HNC_INSTALL_ACME") != "1" or acme != home / "acme.sh":
             raise RuntimeError("acme.sh fehlt. Starte die Laufzeitkonfiguration mit --setup.")
         print("Installiere acme.sh aus dem festgelegten Commit.", flush=True)
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        env = dict(service_environment(), GIT_TERMINAL_PROMPT="0")
         with tempfile.TemporaryDirectory(prefix="hnc-acme-", dir="/tmp") as tmp:
             os.chmod(tmp, 0o755)
             source = Path(tmp) / "source"
@@ -315,7 +324,7 @@ def prepare():
         complete = subprocess.run(["openssl", "x509", "-in", str(domain_dir / "fullchain.cer"),
                                    "-noout", "-checkend", "0"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    env = {**os.environ, **npm, **host}
+    env = service_environment(npm, host)
     env.update(HOME="/var/lib/cert-manager", LE_WORKING_DIR=str(home), LE_CONFIG_HOME=str(home))
     if not complete:
         print("Beantrage das erste Host-Agent-Zertifikat über ACME.", flush=True)

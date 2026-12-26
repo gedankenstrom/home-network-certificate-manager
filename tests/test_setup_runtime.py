@@ -15,6 +15,14 @@ spec.loader.exec_module(runtime)
 
 
 class RuntimeSetupTests(unittest.TestCase):
+    def test_service_environment_drops_sudo_context(self):
+        with patch.dict(os.environ, {"SUDO_USER": "operator", "SUDO_UID": "1000", "SHARED": "old"}):
+            env = runtime.service_environment({"SHARED": "new"})
+        self.assertNotIn("SUDO_USER", env)
+        self.assertNotIn("SUDO_UID", env)
+        self.assertEqual(env["USER"], "cert-manager")
+        self.assertEqual(env["SHARED"], "new")
+
     def test_url_rejects_embedded_credentials_and_insecure_ca(self):
         for value in ("http://ca.example.org", "https://user:secret@ca.example.org",
                       "https://ca.example.org/?token=secret"):
