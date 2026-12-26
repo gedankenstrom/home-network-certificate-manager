@@ -334,14 +334,12 @@ Ohne zusätzliche Freigabe hat die Weboberfläche keinen Port auf dem Rechner. I
 Proxy-Host auf `frontend:80` im gemeinsamen NPM-Netz zeigen. Für den
 Browserzugriff dort ein vertrauenswürdiges HTTPS-Zertifikat zuordnen.
 
-Portainer kann das Compose-Projekt aus dem Git-Repository mit Compose-Pfad
-`compose.yaml` laden. Die für die Erstellung benötigten Quellverzeichnisse `backend/` und `frontend/` sowie
-`frontend/nginx.conf` müssen für die Bereitstellung verfügbar sein. Der
-Host-Agent bleibt ein separater systemd-Dienst. Die Werte aus `.env.example`
-als Umgebungsvariablen des Compose-Projekts setzen. Variablen für Zugriffsschlüssel enthalten Dateipfade auf dem
-Docker-Rechner, keine Schlüsselwerte. Externe Netzwerke und Dateien für lokale Einbindungen müssen
-bereits existieren. Bei Portainer die Auflösung relativer Einbindungspfade
-auf dem Docker-Rechner prüfen.
+Für die Bereitstellung in Portainer den GitHub-Stack
+`portainer/stack.github.yaml` mit veröffentlichten GHCR-Images verwenden.
+Der Host-Agent und die Erneuerung laufen weiterhin als systemd-Dienste.
+Die [Portainer-Anleitung](docs/portainer-github.md) beschreibt die
+Stack-Variablen, die optionale LAN-Freigabe, Updates und den Zugriff auf
+NPM-, Technitium- und Dashboard-Zugangsdaten.
 
 ### Optionale LAN-Freigabe
 
