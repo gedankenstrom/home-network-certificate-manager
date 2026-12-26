@@ -29,6 +29,50 @@ NPM-/DNS-/CA-Dienste müssen erreichbar sein. Bei einer bestehenden Installation
 die vorhandene Konfiguration beibehalten. Der Git-Stack legt diese Dienste und
 Geheimnisse nicht an.
 
+## Zugangsdaten nach der Installation
+
+Portainer verwaltet den Stack und seine Variablen. Die Anmeldungen für die
+Weboberflächen und der Verwaltungsschlüssel des Certificate Managers werden
+bei der Debian-Einrichtung verwaltet. Sie gehören nicht in die Git-Variablen.
+
+Bei der geführten **Neuinstallation** erzeugt das Setup die Zugangsdaten für
+Nginx Proxy Manager und Technitium. Nach erfolgreichem Abschluss zeigt
+`sudo /opt/cert-manager/bin/install-debian.sh --finish` die hinterlegten
+Zugänge und den Verwaltungsschlüssel im privaten Terminal an. Bei einer
+Installation mit ausschließlich über Portainer gestarteten Containern kann
+die Abschlussprüfung den lokalen Compose-Stack vermissen. In diesem Fall
+lassen sich die benötigten Werte einzeln auf dem Host lesen.
+
+**Achtung:** Die folgenden Befehle zeigen Geheimnisse an. Nur im privaten
+Terminal ausführen. Die Ausgabe nicht in Chats, Screenshots, Tickets oder
+Protokolle kopieren.
+
+| Zugang | Befehl auf dem Debian-Host |
+|---|---|
+| Certificate Manager, Verwaltungsschlüssel | `sudo cat /etc/cert-manager/management-token` |
+| Nginx Proxy Manager, hinterlegte Anmeldung | `sudo cat /etc/cert-manager/npm-credentials` |
+| Technitium, hinterlegte Anmeldung | `sudo cat /etc/cert-manager/technitium-credentials` |
+
+Beim Certificate Manager den Verwaltungsschlüssel im Dialog der
+Zertifikatsverwaltung eingeben. Der Host-Agent-Token und der automatisch
+erneuerte NPM-API-Token sind interne Schlüssel. Für die Anmeldung im
+Dashboard werden sie nicht benötigt.
+
+Bei **vorhandenen Diensten** enthält die Datei nur die beim Setup hinterlegte
+Anmeldung, sofern diese gespeichert wurde. Ein API-Token lässt sich nicht in
+ein Passwort umwandeln. Fehlt das Passwort oder wurde es geändert, den
+jeweiligen Dienst mit dessen vorgesehenem Verfahren zurücksetzen und die
+hinterlegten Zugangsdaten anschließend aktualisieren. Keine neue
+Technitium- oder NPM-Installation über vorhandene Daten legen.
+
+Die Webadressen hängen von den veröffentlichten Ports ab. Bei einer vom
+Setup freigegebenen LAN-Adresse sind NPM und Technitium üblicherweise unter
+`http://<LAN-IP>:81/` und `http://<LAN-IP>:5380/` erreichbar. Der optionale
+Dashboard-Port steht in den Stack-Variablen. Ohne LAN-Freigabe die vorhandene
+Dienstkonfiguration oder einen sicheren SSH-Tunnel verwenden. HTTP im LAN
+überträgt Anmeldedaten ohne TLS. Die Adminoberflächen nur in einem
+vertrauenswürdigen Netz erreichbar machen.
+
 ## Git-Stack anlegen
 
 In Portainer unter **Stacks → Add stack → Git repository** eintragen
