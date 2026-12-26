@@ -1,6 +1,6 @@
 # Home Network Certificate Manager
 
-This is a release candidate for monitoring a private certificate authority and managing certificates through Nginx Proxy Manager. It is not yet a tested, general-purpose installer. Review the security notes and adapt every example to the target host before deploying it.
+This is a release candidate for monitoring a private certificate authority and managing certificates through Nginx Proxy Manager. The application and certificate lifecycle have been exercised on a fresh Debian 13 test VM, but installation still requires manual configuration. Review the security notes and adapt every example to the target host before deploying it.
 
 ## Components
 
@@ -18,6 +18,26 @@ The dashboard reaches the backend through the frontend Nginx proxy. The backend 
 - Nginx Proxy Manager, Smallstep CA, and Technitium DNS configured for the chosen domain suffix.
 - On the host: Python 3, Bash, `curl`, `jq`, `openssl`, `acme.sh`, and the DNS plugin used by `acme.sh`.
 - A service account named `cert-manager` for the host agent and token refresh service, or adjusted systemd templates for another account.
+
+## Debian bootstrap and preflight
+
+On Debian, clone the repository and run the host bootstrap as root:
+
+```bash
+git clone https://github.com/gedankenstrom/home-network-certificate-manager.git
+cd home-network-certificate-manager
+sudo ./bin/install-debian.sh
+```
+
+The bootstrap installs the application files under `/opt/cert-manager`, creates the `cert-manager` service account and runtime directories, generates agent and dashboard tokens if they do not already exist, and installs example configuration and systemd units. It preserves existing configuration files and does not start services. The dashboard token is stored root-only; retrieve it when needed with `sudo cat /etc/cert-manager/management-token`. Docker Engine, the Compose plugin, and the external CA, DNS and NPM services must already be installed.
+
+Complete the generated configuration files, provide the public CA certificates and host-agent TLS certificate/key, then run the read-only preflight:
+
+```bash
+sudo /opt/cert-manager/bin/doctor.sh
+```
+
+The preflight checks required commands, Compose syntax, configured Docker networks, CA and agent certificate files, certificate/key matching, secret-file permissions, systemd state and NPM token access. If the stack is already running, it also checks the backend, CA and infrastructure endpoints. It never prints token or key contents. Fix all `[FEHLER]` results before enabling the systemd services or starting Compose.
 
 ## Configure host directories and secrets
 
@@ -41,7 +61,7 @@ Create `/etc/cert-manager/npm-credentials` with `NPM_IDENTITY` and `NPM_SECRET` 
 
 Copy `.env.example` to `.env`. Set the Docker network names, CA TLS hostname, service names, domain suffix, CA certificate directory, certificate export directory, and the two secret-file paths. Compose passes both secret files into the backend as read-only secrets. The host-side deployment script writes public service certificates into `CERT_EXPORT_DIR`, which is mounted read-only in the backend.
 
-The NPM network and CA/DNS network must already exist. The frontend is not published on a host port; configure an NPM proxy host to forward to `cert-manager-frontend:80` on the shared NPM network. Terminate browser HTTPS at NPM.
+The NPM network and CA/DNS network must already exist. The frontend is not published on a host port; configure an NPM proxy host to forward to `frontend:80` on the shared NPM network. `frontend` is the Compose service name and network alias. Terminate browser HTTPS at NPM.
 
 ## Deploy as a Portainer stack
 
@@ -72,6 +92,7 @@ sudo cp systemd/cert-manager-host-agent.service.example /etc/systemd/system/cert
 sudo cp systemd/npm-token-refresh.service.example /etc/systemd/system/npm-token-refresh.service
 sudo cp systemd/npm-token-refresh.timer.example /etc/systemd/system/npm-token-refresh.timer
 sudo systemctl daemon-reload
+sudo systemctl start npm-token-refresh.service
 sudo systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer
 ```
 
@@ -89,6 +110,7 @@ The management credential is shared by operators and has no per-user roles or ra
 - The single bearer-token model is not a user or role system. No rate limiting or audit identity is implemented.
 - The host-agent link uses TLS with CA and hostname verification. Firewall access to port 8765 should still be restricted to the backend network.
 - Frontend dependencies are locked with `package-lock.json`, Python dependencies are locked with hashes in `backend/requirements.lock`, and the Docker base images are pinned to multi-platform digests.
-- The backend and frontend images built successfully on Debian 13. A host smoke check verified backend health, frontend delivery and proxying, TLS validation from backend to the host agent, and rejection of unauthenticated management requests. No certificate issue/delete job was run.
-- A fresh installation on a separate Debian system, firewall behavior, and the complete certificate lifecycle still need validation before calling this a stable release.
+- On a fresh Debian 13 test VM, the complete lifecycle was exercised: CA and DNS checks, host-agent TLS, ACME DNS-01 issuance, NPM import and proxy deployment, verified HTTPS responses, and certificate deletion. The updated delete script was integration-tested with a certificate attached in NPM: it removed the SSL association, preserved the proxy host, and deleted the NPM and ACME certificate data successfully.
+- The Debian bootstrap and preflight were exercised on that VM with existing custom configuration. The installer preserved the existing `.env`, host-agent and NPM settings; after enabling the configured timer, `doctor.sh` reported zero errors and zero warnings. A blank-host first setup still needs a separate verification.
+- The Debian bootstrap and preflight automate account, directory, token and systemd-template setup. Docker networks and external CA, DNS and NPM services must already exist; hostnames, credentials, CA files and TLS certificates still require operator configuration.
 - The MIT license identifies Björn as copyright holder. Confirm that this covers all code included in the release candidate before publication.
