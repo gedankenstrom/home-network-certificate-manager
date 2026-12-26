@@ -107,6 +107,18 @@ if [[ -r "$ENV_FILE" ]] && command -v docker >/dev/null 2>&1; then
     fi
   done
 
+  backend_agent_token="$(read_value "$ENV_FILE" HOST_AGENT_TOKEN_FILE || true)"
+  host_agent_token="$(read_value "$HOST_ENV_FILE" HOST_AGENT_TOKEN_FILE || true)"
+  if [[ -n "$backend_agent_token" && -n "$host_agent_token" && -s "$backend_agent_token" && -s "$host_agent_token" ]]; then
+    if cmp -s "$backend_agent_token" "$host_agent_token"; then
+      ok "Backend und Host-Agent verwenden dasselbe Agent-Token"
+    else
+      fail "HOST_AGENT_TOKEN_FILE in .env und host-agent.env zeigt auf unterschiedliche Token."
+    fi
+  elif [[ -n "$backend_agent_token" && -n "$host_agent_token" ]]; then
+    fail "Agent-Token-Datei fehlt an einem der konfigurierten Pfade."
+  fi
+
   ca_dir="$(read_value "$ENV_FILE" CA_CERT_DIR || true)"
   ca_file="$(read_value "$ENV_FILE" CA_ROOT_CERT_FILE || true)"
   if [[ -z "$ca_dir" ]]; then ca_dir="$PROJECT_DIR/ca"; fi

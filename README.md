@@ -92,6 +92,7 @@ sudo cp systemd/cert-manager-host-agent.service.example /etc/systemd/system/cert
 sudo cp systemd/npm-token-refresh.service.example /etc/systemd/system/npm-token-refresh.service
 sudo cp systemd/npm-token-refresh.timer.example /etc/systemd/system/npm-token-refresh.timer
 sudo systemctl daemon-reload
+sudo systemctl start npm-token-refresh.service
 sudo systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer
 ```
 
