@@ -17,3 +17,11 @@ class DnsServerNameTests(unittest.TestCase):
     def test_invalid_zone_rejected(self):
         with self.assertRaises(ValueError):
             configure.suggested_dns_server_name("*.home.arpa")
+
+    def test_default_follows_changed_zone(self):
+        self.assertEqual(configure.dns_server_name_default(
+            "home.arpa", "hnc.test.home.arpa", "ns.hnc.test.home.arpa"), "ns.home.arpa")
+
+    def test_custom_name_is_preserved(self):
+        self.assertEqual(configure.dns_server_name_default(
+            "home.arpa", "old.internal", "resolver.old.internal"), "resolver.old.internal")
