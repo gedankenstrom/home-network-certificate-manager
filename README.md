@@ -16,7 +16,7 @@ The dashboard reaches the backend through the frontend Nginx proxy. The backend 
 - Debian or another Linux host with Docker Engine and the Compose plugin.
 - Existing Docker networks that can reach Nginx Proxy Manager and the CA/DNS services.
 - Nginx Proxy Manager, Smallstep CA, and Technitium DNS configured for the allowed DNS zones.
-- On the host: Python 3, Bash, `curl`, `jq`, `openssl`, `acme.sh`, and the DNS plugin used by `acme.sh`.
+- On the host: Python 3, Bash, `curl`, `jq`, `openssl`, Git, `iproute2`, and systemd. The guided setup can install `acme.sh` and its bundled Technitium plugin.
 - A service account named `cert-manager` for the host agent and token refresh service, or adjusted systemd templates for another account.
 
 ## Debian bootstrap and preflight
@@ -29,7 +29,37 @@ cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
 
-The bootstrap installs the application files under `/opt/cert-manager`, creates the `cert-manager` service account and runtime directories, generates agent and dashboard tokens if they do not already exist, and installs example configuration and systemd units. It preserves existing configuration files and does not start services. The dashboard token is stored root-only; retrieve it when needed with `sudo cat /etc/cert-manager/management-token`. Docker Engine, the Compose plugin, and the external CA, DNS and NPM services must already be installed.
+The bootstrap installs the application files under `/opt/cert-manager`, creates the `cert-manager` service account and runtime directories, and generates missing tokens. Existing configuration is preserved. On a fresh interactive installation it offers the guided setup. Docker Engine, the Compose plugin, and the external CA, DNS and NPM services must already be installed and reachable.
+
+## Geführtes Setup
+
+Das Setup bei der Erstinstallation bestätigen oder später starten
+
+```bash
+sudo /opt/cert-manager/bin/install-debian.sh --setup
+```
+
+Der Dialog fragt nach DNS-Zonen, Dienstadressen und den benötigten
+Zugangsdaten. Öffentliche CA-Zertifikate kann er aus einem lokalen
+Step-CA-Container übernehmen, nachdem der angezeigte Fingerabdruck bestätigt
+wurde. Ohne passenden Container wird nach den Zertifikatspfaden gefragt.
+Vorhandene Zugangsdaten und gültige
+Konfiguration werden wiederverwendet. NPM und Technitium müssen bereits
+eingerichtet sein. Für den Technitium-API-Token werden Rechte zur Verwaltung
+der Zonen und bei Änderung des Servernamens auch der DNS-Einstellungen benötigt.
+Das Setup fragt vor dem Anlegen fehlender Zonen, DNS-Einträge oder dem Ändern
+des Servernamens nach. Die IPv4 für einen fehlenden DNS-Testeintrag wird als
+Vorschlag ermittelt und muss bestätigt werden.
+
+Nach Zustimmung installiert der Abschluss bei Bedarf `acme.sh` aus einem
+festgelegten Git-Commit und beantragt das erste Agent-Zertifikat per DNS-01.
+Die CA muss den DNS-Server erreichen können. Der Host muss die ACME-Adresse
+auflösen und der CA vertrauen können. Anschließend werden Token-Refresh,
+Vorprüfung, Dienste und Compose gestartet. Die Abschlussanzeige enthält die
+hinterlegten Zugangsdaten im lokalen Terminal. Bei einem Fehler kann der
+Abschluss nach Behebung mit `--complete` erneut versucht werden.
+
+Für eine rein manuelle Konfiguration bleiben die folgenden Schritte verfügbar.
 
 Complete the generated configuration files, provide the public CA certificates and host-agent TLS certificate/key, then run the read-only preflight:
 
@@ -263,7 +293,7 @@ sowie die internen API-Token an. Private TLS- und CA-Schlüssel werden nie
 angezeigt. Der NPM-API-Token wird regelmäßig erneuert.
 
 Der Konfigurationsdialog bietet optional an, NPM- und Technitium-Zugangsdaten
-zu hinterlegen. Technitium-Zugangsdaten werden ausschließlich für die
+zu hinterlegen. Technitium-Zugangsdaten werden für die Token-Erstellung und
 Abschlussanzeige in `/etc/cert-manager/technitium-credentials` gespeichert
 (root, Modus 0600). Ohne Hinterlegung erscheint ein entsprechender Hinweis.
 Bei extern verwalteten Konten können die Zugangsdaten ausgelassen werden.
