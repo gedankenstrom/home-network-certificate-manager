@@ -108,7 +108,7 @@ if [[ -n "$HOST_IDS" ]]; then
       http2_support: false,
       hsts_enabled: false,
       hsts_subdomains: false,
-      locations,
+      locations: (.locations // []),
       enabled,
       trust_forwarded_proto
     }' <<<"$HOST")"
