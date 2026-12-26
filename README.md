@@ -402,3 +402,67 @@ umbenannt. NS-/SOA-Einträge und den passenden A-/AAAA-Eintrag für den
 Nameserver separat prüfen und bei Bedarf in Technitium anlegen.
 
 Siehe [Technitium Docker-Umgebungsvariablen](https://github.com/TechnitiumSoftware/DnsServer/blob/master/DockerEnvironmentVariables.md).
+
+## Optionale Installation der Dienste
+
+Beim geführten Setup kann zwischen vorhandenen Diensten und einem neuen
+Docker-Stack gewählt werden. Die Auswahl „vorhanden“ verwendet die bisherigen
+Dienste und Netzwerke. Der neue Stack ist für einen freien Debian-Host gedacht.
+
+Nach der Grundinstallation startet das Setup mit
+
+```bash
+sudo /opt/cert-manager/bin/install-debian.sh --setup
+```
+
+Wähle bei „Dienste verwenden“ die Option **2** für neue Dienste. Das Setup
+fragt nach der DNS-Zone, zum Beispiel `home.arpa`, und der LAN-IPv4-Adresse.
+Es prüft vorhandene Docker-Dienste, Netzwerke, lokale Routen und benötigte
+Ports. Bei erkannten Konflikten wird abgebrochen. Es erstellt keine Ersatz-
+Installation für bereits erkannte Dienste.
+
+Der neue Stack unter `/opt/hnc-services` enthält Nginx Proxy Manager,
+Technitium DNS und Step-CA. Die Images werden beim ersten Start heruntergeladen
+und anschließend mit ihrem ermittelten Digest referenziert. Die Netze heißen
+`nginx-proxy-manager_default` und `ca-dns`. Die DNS-Zone erhält Einträge für
+`ns.<zone>` und `step-ca.<zone>` auf die gewählte LAN-Adresse. Für den
+lokalen ACME-Zugriff ergänzt das Setup einen markierten Eintrag in
+`/etc/hosts`. Der bestehende Certificate Manager wird mit Sicherung seiner
+Konfigurationsdateien auf die neuen Dienste eingestellt.
+
+Auf der gewählten LAN-Adresse werden DNS (TCP/UDP 53), Proxy (TCP 80/443) und
+Step-CA (TCP 9000) veröffentlicht. Für NPM und Technitium bleiben die
+Weboberflächen standardmäßig nur auf `127.0.0.1:81` und
+`127.0.0.1:5380` erreichbar. Eine LAN-Freigabe dieser HTTP-Oberflächen muss
+ausdrücklich bestätigt werden. HTTP überträgt Zugangsdaten ohne
+Verschlüsselung. Für einen lokalen Zugriff von einem anderen Rechner eignet
+sich beispielsweise ein SSH-Tunnel
+
+```bash
+ssh -N -L 18081:127.0.0.1:81 -L 15380:127.0.0.1:5380 BENUTZER@HOST
+```
+
+Danach sind die Oberflächen unter `http://127.0.0.1:18081/` und
+`http://127.0.0.1:15380/` erreichbar. Firewall und DNS-Verteilung an die
+Clients bleiben Aufgabe des Betreibers. Clients müssen der neuen Root-CA
+vertrauen. Für den Zugriff auf das Dashboard mit Verwaltungsschlüssel HTTPS
+einrichten.
+
+Die erzeugten Zugangsdaten erscheinen nach erfolgreichem Abschluss im lokalen
+Terminal. Das Verzeichnis `/opt/hnc-services` enthält auch private CA-Schlüssel
+und geschützte Zugangsdaten. Es muss zusammen mit den Docker-Volumes sicher
+gesichert werden. Die CA darf nach Verlust ihrer Schlüssel nicht stillschweigend
+neu erzeugt werden.
+
+Bei einem abgebrochenen Dienst-Setup bleiben bereits angelegte Daten erhalten.
+Nach Behebung der Ursache kann ein eigener, markierter Stack fortgesetzt werden
+
+```bash
+sudo /opt/cert-manager/bin/provision-services.py --resume
+sudo /opt/cert-manager/bin/install-debian.sh --setup
+```
+
+Beim zweiten Aufruf für den bereits eingerichteten Stack „vorhanden“ wählen.
+Vor manueller Bereinigung die CA-Daten und Volumes sichern. Ein Löschen des
+Stacks oder seiner Volumes kann die CA und ausgestellte Zertifikate dauerhaft
+unbrauchbar machen.

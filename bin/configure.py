@@ -148,8 +148,8 @@ def configure(runtime_setup=False):
         print("Bitte einen gültigen vollständigen DNS-Namen eingeben.")
     lan = {}
     if input("LAN-IPv4 automatisch ermitteln und Dashboard freigeben? [j/N]: ").strip().lower() in ("j", "ja"):
-        address = detect_ipv4()
-        print(f"IPv4 der Standardroute: {address}")
+        address = values.get("HNC_MANAGED_LAN_IP") or detect_ipv4()
+        print(f"LAN-IPv4: {address}")
         def port_input(label, key, default):
             current_port = values.get(key) or str(default)
             while True:
@@ -160,10 +160,21 @@ def configure(runtime_setup=False):
                 except ValueError:
                     pass
                 print("Bitte einen Port zwischen 1 und 65535 eingeben.")
-        lan = lan_values(values, address, port_input("Dashboard", "DASHBOARD_PORT", 8080),
-                         port_input("NPM", "NPM_LAN_PORT", 81),
-                         port_input("Technitium Web", "TECHNITIUM_LAN_PORT", 5380))
+        dashboard_port = port_input("Dashboard", "DASHBOARD_PORT", 8080)
+        if "HNC_MANAGED_LAN_ADMIN" in values:
+            lan = lan_values(values, address, dashboard_port, 81, 5380)
+        else:
+            lan = lan_values(values, address, dashboard_port,
+                             port_input("NPM", "NPM_LAN_PORT", 81),
+                             port_input("Technitium Web", "TECHNITIUM_LAN_PORT", 5380))
         links = {key: lan[key] for _, key in LINKS}
+        if values.get("HNC_MANAGED_LAN_ADMIN") == "0":
+            links.update(NPM_PUBLIC_URL="", TECHNITIUM_PUBLIC_URL="")
+        elif values.get("HNC_MANAGED_LAN_ADMIN") == "1":
+            links.update(NPM_PUBLIC_URL=f"http://{address}:81/",
+                         TECHNITIUM_PUBLIC_URL=f"http://{address}:5380/")
+        if "HNC_MANAGED_LAN_ADMIN" in values:
+            lan.update({key: links[key] for key in ("NPM_PUBLIC_URL", "TECHNITIUM_PUBLIC_URL")})
     else:
         links = {}
         print("Webadressen für Browser eingeben. Leer übernimmt den bisherigen Wert, '-' entfernt ihn.")
@@ -197,7 +208,8 @@ def configure(runtime_setup=False):
     print("Für einen neuen Technitium-Container kann config/compose.technitium-init.yaml.example verwendet werden.")
     print("Nach Änderungen an einer laufenden Installation Host-Agent und Compose-Backend neu starten.")
     if lan:
-        print("NPM- und Technitium-Webports in deren Compose-Konfiguration für diese Adresse freigeben.")
+        if "HNC_MANAGED_LAN_ADMIN" not in values:
+            print("NPM- und Technitium-Webports in deren Compose-Konfiguration für diese Adresse freigeben.")
     show_links()
 
 
