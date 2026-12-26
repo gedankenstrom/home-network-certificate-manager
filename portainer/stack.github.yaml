@@ -1,0 +1,90 @@
+# Deploy from Git in Portainer. Configure the required environment variables
+# in Portainer before deployment. Host services and secrets must already exist.
+services:
+  backend:
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.5.0-rc.1}
+    pull_policy: always
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CERT_DIR: /app/certs
+      CA_DIR: /app/ca
+      CA_DOCKER_HOST: ${CA_DOCKER_HOST:-step-ca}
+      CA_TLS_HOST: ${CA_TLS_HOST:?Set CA_TLS_HOST}
+      CA_PORT: ${CA_PORT:-9000}
+      CA_ROOT_CERT_FILE: ${CA_ROOT_CERT_FILE:-root_ca.crt}
+      CA_INTERMEDIATE_CERT_FILE: ${CA_INTERMEDIATE_CERT_FILE:-intermediate_ca.crt}
+      NPM_HOST: ${NPM_HOST:-nginx-proxy-manager}
+      NPM_PORT: ${NPM_PORT:-81}
+      DNS_HOST: ${DNS_HOST:-technitium-dns-server}
+      DNS_PORT: ${DNS_PORT:-53}
+      DNS_WEB_PORT: ${DNS_WEB_PORT:-5380}
+      DNS_TEST_NAME: ${DNS_TEST_NAME:?Set DNS_TEST_NAME}
+      MANAGED_DOMAIN_SUFFIX: ${MANAGED_DOMAIN_SUFFIX:?Set MANAGED_DOMAIN_SUFFIX}
+      MANAGED_DOMAIN_SUFFIXES: ${MANAGED_DOMAIN_SUFFIXES:-${MANAGED_DOMAIN_SUFFIX}}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
+      NPM_PUBLIC_URL: ${NPM_PUBLIC_URL:-}
+      TECHNITIUM_PUBLIC_URL: ${TECHNITIUM_PUBLIC_URL:-}
+      HOST_AGENT_URL: ${HOST_AGENT_URL:?Set HOST_AGENT_URL}
+      HOST_AGENT_CA_FILE: /app/ca/${CA_ROOT_CERT_FILE:-root_ca.crt}
+      HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
+      MANAGEMENT_TOKEN_FILE: /run/secrets/management-token
+    extra_hosts:
+      - "${HOST_AGENT_TLS_NAME:?Set HOST_AGENT_TLS_NAME}:host-gateway"
+    volumes:
+      - type: bind
+        source: ${CERT_EXPORT_DIR:-/var/lib/cert-manager/certs}
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CA_CERT_DIR:-/etc/cert-manager/ca}
+        target: /app/ca
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${HOST_AGENT_TOKEN_FILE:-/etc/cert-manager/host-agent-token}
+        target: /run/secrets/host-agent-token
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MANAGEMENT_TOKEN_FILE:-/etc/cert-manager/management-token}
+        target: /run/secrets/management-token
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - npm
+      - ca_dns
+
+  frontend:
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.5.0-rc.1}
+    pull_policy: always
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - backend
+    volumes:
+      - type: bind
+        source: ${NGINX_CONFIG_FILE:-/opt/cert-manager/frontend/nginx.conf}
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      npm:
+        aliases:
+          - cert-manager-frontend
+
+networks:
+  npm:
+    external: true
+    name: ${NPM_NETWORK_NAME:-nginx-proxy-manager_default}
+  ca_dns:
+    external: true
+    name: ${CA_NETWORK_NAME:-ca-dns}

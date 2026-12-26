@@ -1,5 +1,8 @@
 # Home Network Certificate Manager
 
+Für den Betrieb mit veröffentlichten GitHub-Images siehe
+[Portainer mit GitHub und GHCR](docs/portainer-github.md).
+
 Der Home Network Certificate Manager verwaltet Zertifikate einer privaten
 Zertifizierungsstelle (CA) für ein Heimnetz. Über die Weboberfläche lassen sich
 Zertifikate ausstellen und löschen sowie der Zustand der beteiligten Dienste
