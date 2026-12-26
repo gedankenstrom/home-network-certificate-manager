@@ -1,0 +1,5 @@
+# Optional LAN binding for the dashboard. Enable through bin/configure.py.
+services:
+  frontend:
+    ports:
+      - "${SERVICE_BIND_IP:?Run configure.py --enable-lan}:${DASHBOARD_PORT:-8080}:80"

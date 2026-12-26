@@ -1,0 +1,16 @@
+# Optional override for the separate NPM/Technitium Compose project.
+# Adapt service names to that project's compose.yaml.
+# Remove conflicting 0.0.0.0 publications of the same host ports first.
+services:
+  nginx-proxy-manager:
+    ports:
+      - target: 81
+        published: "${NPM_LAN_PORT:-81}"
+        host_ip: "${SERVICE_BIND_IP:?Set SERVICE_BIND_IP}"
+        protocol: tcp
+  technitium-dns-server:
+    ports:
+      - target: 5380
+        published: "${TECHNITIUM_LAN_PORT:-5380}"
+        host_ip: "${SERVICE_BIND_IP:?Set SERVICE_BIND_IP}"
+        protocol: tcp

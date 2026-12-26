@@ -7,6 +7,7 @@ import secrets
 import signal
 import ssl
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -22,13 +23,10 @@ ADD_SCRIPT = Path(os.environ.get("ADD_DOMAIN_SCRIPT", PROJECT_DIR / "bin" / "npm
 REMOVE_SCRIPT = Path(os.environ.get("REMOVE_DOMAIN_SCRIPT", PROJECT_DIR / "bin" / "npm-deploy" / "remove-domain.sh"))
 TLS_CERT_FILE = Path(os.environ.get("HOST_AGENT_TLS_CERT_FILE", ""))
 TLS_KEY_FILE = Path(os.environ.get("HOST_AGENT_TLS_KEY_FILE", ""))
-DOMAIN_SUFFIX = os.environ.get("MANAGED_DOMAIN_SUFFIX", "example.internal").strip(".").lower()
-_DOMAIN_LABEL_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-if any(not _DOMAIN_LABEL_PATTERN.fullmatch(label) for label in DOMAIN_SUFFIX.split(".")):
-    raise RuntimeError("MANAGED_DOMAIN_SUFFIX must be a DNS suffix")
-DOMAIN_PATTERN = re.compile(
-    rf"^(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+{re.escape(DOMAIN_SUFFIX)}$"
-)
+sys.path.insert(0, str(PROJECT_DIR / "backend"))
+from domain_policy import allowed_domain, configured_zones
+
+DOMAIN_ZONES = configured_zones()
 MAX_BODY_SIZE = 4096
 MAX_LOG_CHARS = 60000
 JOB_RETENTION_SECONDS = 86400
@@ -42,7 +40,7 @@ def utc_now():
 
 
 def valid_domain(value):
-    return isinstance(value, str) and len(value) <= 253 and DOMAIN_PATTERN.fullmatch(value) is not None
+    return allowed_domain(value, DOMAIN_ZONES)
 
 
 def send_json(handler, status, data):

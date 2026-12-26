@@ -16,6 +16,9 @@ from cryptography import x509
 from cryptography.x509.oid import NameOID
 from fastapi import Depends, FastAPI, Header, HTTPException
 
+from domain_policy import allowed_domain, configured_zones
+from service_links import public_links
+
 CERT_DIR = Path(os.environ.get("CERT_DIR", "/app/certs"))
 CA_DIR = Path(os.environ.get("CA_DIR", "/app/ca"))
 
@@ -348,23 +351,21 @@ HOST_AGENT_CA_FILE = Path(
 MANAGEMENT_TOKEN_FILE = Path(
     os.environ.get("MANAGEMENT_TOKEN_FILE", "/run/secrets/management-token")
 )
-MANAGED_DOMAIN_SUFFIX = os.environ.get("MANAGED_DOMAIN_SUFFIX", "example.internal").strip(".").lower()
-DOMAIN_LABEL_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-if any(not DOMAIN_LABEL_PATTERN.fullmatch(label) for label in MANAGED_DOMAIN_SUFFIX.split(".")):
-    raise RuntimeError("MANAGED_DOMAIN_SUFFIX must be a DNS suffix")
-
-MANAGED_DOMAIN_PATTERN = re.compile(
-    rf"^(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.)+{re.escape(MANAGED_DOMAIN_SUFFIX)}$"
-)
+MANAGED_DOMAIN_ZONES = configured_zones()
 
 
 def validate_managed_domain(domain):
-    """Allow only individual hostnames below the configured domain suffix."""
-    return (
-        isinstance(domain, str)
-        and len(domain) <= 253
-        and MANAGED_DOMAIN_PATTERN.fullmatch(domain) is not None
-    )
+    return allowed_domain(domain, MANAGED_DOMAIN_ZONES)
+
+
+@app.get("/api/service-links")
+def api_service_links():
+    return {"links": public_links(os.environ)}
+
+
+@app.get("/api/domain-policy")
+def api_domain_policy():
+    return {"zones": list(MANAGED_DOMAIN_ZONES)}
 
 
 def host_agent_request(path, method="GET", payload=None, timeout=10):
@@ -418,7 +419,7 @@ def start_host_agent_job(action, domain):
     if action not in ("issue", "delete"):
         raise HTTPException(status_code=400, detail="Unzulässige Verwaltungsaktion.")
     if not validate_managed_domain(domain):
-        raise HTTPException(status_code=400, detail="Nur einzelne Domains unter dem konfigurierten Suffix sind erlaubt.")
+        raise HTTPException(status_code=400, detail="Die Domain muss zu einer konfigurierten DNS-Zone gehören.")
     return host_agent_request(f"/{action}", method="POST", payload={"domain": domain}, timeout=10)
 
 

@@ -1,0 +1,6 @@
+# Use only for a NEW Technitium instance.
+# Adapt the service name to the external Compose project.
+services:
+  technitium-dns-server:
+    environment:
+      DNS_SERVER_DOMAIN: "${TECHNITIUM_SERVER_DOMAIN:?Set TECHNITIUM_SERVER_DOMAIN}"

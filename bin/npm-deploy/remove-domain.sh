@@ -9,13 +9,9 @@ ACME="${ACME_BIN:-$ACME_HOME/acme.sh}"
 NPM_URL="${NPM_URL:-http://127.0.0.1:81}"
 TOKEN_FILE="${NPM_TOKEN_FILE:-$HOME/.config/npm-deploy/token}"
 CERT_EXPORT_DIR="${CERT_EXPORT_DIR:-$PROJECT_DIR/certs}"
-DOMAIN_SUFFIX="${MANAGED_DOMAIN_SUFFIX:-example.internal}"
-SUFFIX_REGEX="${DOMAIN_SUFFIX//./\\.}"
-LABEL_REGEX='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-DOMAIN_REGEX="^${LABEL_REGEX}(\\.${LABEL_REGEX})*\\.${SUFFIX_REGEX}$"
 
 usage() {
-  echo "Verwendung: $0 <domain.${DOMAIN_SUFFIX}>" >&2
+  echo "Verwendung: $0 DOMAIN" >&2
   exit 2
 }
 
@@ -27,9 +23,8 @@ fail() {
 [[ $# -eq 1 ]] || usage
 DOMAIN="${1,,}"
 
-# Nur einzelne DNS-Namen innerhalb des konfigurierten Suffixes zulassen.
-[[ "$DOMAIN_SUFFIX" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$ && "$DOMAIN" =~ $DOMAIN_REGEX ]] \
-  || fail "Ungültige Domain oder Domain-Suffix."
+python3 "$PROJECT_DIR/backend/domain_policy.py" "$DOMAIN" \
+  || fail "Domain liegt außerhalb der erlaubten DNS-Zonen."
 
 [[ "$EUID" -ne 0 ]] || fail "Bitte als unprivilegierten Benutzer ausführen, nicht mit root."
 exec 9>"$ACME_HOME/.management.lock"
