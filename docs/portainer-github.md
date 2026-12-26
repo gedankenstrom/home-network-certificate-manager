@@ -41,7 +41,10 @@ In Portainer unter **Stacks → Add stack → Git repository** eintragen
 
 Die Datei nutzt absolute Hostpfade. Relative Pfad-Volumes werden nicht benötigt.
 Vor dem Deployment unter **Environment variables** die Werte der bestehenden
-Installation setzen. Keine Token-Werte eintragen, nur die Dateipfade.
+Installation setzen. Die Vorlage `portainer/stack.github.env.example` enthält
+alle unterstützten Variablen mit Beispielen und Standardwerten. Sie kann in
+Portainer im erweiterten Eingabemodus eingefügt werden. Beispielwerte vorher
+anpassen. Keine Token-Werte eintragen, nur die Dateipfade.
 
 | Variable | Bedeutung |
 |---|---|
@@ -54,12 +57,41 @@ Installation setzen. Keine Token-Werte eintragen, nur die Dateipfade.
 | `HOST_AGENT_TLS_NAME` | DNS-Name im TLS-Zertifikat des Agenten |
 | `NPM_NETWORK_NAME` | NPM-Netz, standardmäßig `nginx-proxy-manager_default` |
 | `CA_NETWORK_NAME` | CA-/DNS-Netz, standardmäßig `ca-dns` |
+| `CA_DOCKER_HOST`, `CA_PORT` | Erreichbarer CA-Dienstname und Port |
+| `CA_ROOT_CERT_FILE`, `CA_INTERMEDIATE_CERT_FILE` | Namen der öffentlichen CA-Zertifikate |
+| `NPM_HOST`, `NPM_PORT` | NPM-Dienstname und interner Port |
+| `DNS_HOST`, `DNS_PORT`, `DNS_WEB_PORT` | Technitium-Dienstname und interne Ports |
+| `CERT_EXPORT_DIR`, `CA_CERT_DIR` | Hostverzeichnisse für Zertifikate und öffentliche CA-Dateien |
+| `HOST_AGENT_TOKEN_FILE`, `MANAGEMENT_TOKEN_FILE` | Hostpfade zu den geschützten Token-Dateien |
+| `NGINX_CONFIG_FILE` | Hostpfad zur nginx-Konfiguration des Frontends |
+| `DASHBOARD_PUBLIC_URL`, `NPM_PUBLIC_URL`, `TECHNITIUM_PUBLIC_URL` | Optionale Browser-Adressen für die Oberfläche |
 
-Die Compose-Datei enthält weitere überschreibbare Werte für Dienstnamen,
-Ports, öffentliche Links und Hostpfade. Insbesondere müssen die Token-Dateien,
+Insbesondere müssen die Token-Dateien,
 das CA-Verzeichnis und `NGINX_CONFIG_FILE` auf dem Docker-Host existieren.
 Die Standardwerte entsprechen der Debian-Installation. Die Portainer-Variablen
 werden unabhängig von `/opt/cert-manager/.env` verwaltet.
+
+### Optionaler Dashboard-Port
+
+Der Basis-Stack veröffentlicht keinen Host-Port. Für direkten Zugriff kann
+unter **Additional paths** zusätzlich `portainer/stack.github.lan.yaml`
+angegeben werden. Danach gelten `HNC_DASHBOARD_BIND` und
+`HNC_DASHBOARD_PORT`. Standardmäßig bindet die Ergänzung nur an
+`127.0.0.1:8080`. Für Zugriff im LAN die ermittelte IPv4-Adresse des
+Docker-Hosts als Bind-Adresse eintragen. Sie lässt sich auf dem Host mit
+`sudo /opt/cert-manager/bin/configure.py --detect-ipv4` ermitteln.
+Den öffentlichen Link bei Bedarf passend in `DASHBOARD_PUBLIC_URL` setzen.
+Portkonflikte und Firewall-Regeln vor der Freigabe prüfen.
+
+### Änderungen an einer bestehenden Installation
+
+In Portainer die Stack-Einstellungen bearbeiten und den Stack neu deployen.
+Geänderte Umgebungsvariablen wirken nach dem Redeployment auf das Backend.
+Die erlaubten Zonen müssen zusätzlich zur Host-Agent-Konfiguration passen.
+Der Agent prüft die Zonen unabhängig und muss nach seiner Konfigurationsänderung
+neu gestartet werden. Zugangsdaten, TLS-Schlüssel, CA-Laufzeiten und
+Erneuerungs-Timer werden auf dem Host beziehungsweise in den jeweiligen
+Diensten verwaltet. Eine Änderung am Git-Stack aktualisiert diese Dienste nicht.
 
 ## Bestehenden Stack umstellen
 

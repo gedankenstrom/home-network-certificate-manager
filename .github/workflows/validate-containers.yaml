@@ -17,6 +17,12 @@ jobs:
           persist-credentials: false
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Validate Portainer stacks
+        run: |
+          docker compose --env-file portainer/stack.github.env.example \
+            -f portainer/stack.github.yaml config --quiet
+          docker compose --env-file portainer/stack.github.env.example \
+            -f portainer/stack.github.yaml -f portainer/stack.github.lan.yaml config --quiet
       - name: Build and smoke-test containers
         shell: bash
         run: |
