@@ -157,6 +157,51 @@ def import_ca_certificate(network, filename, destination):
     public_certificate(source, destination)
 
 
+def discover_services():
+    """Read Docker metadata only. Never inspect container environment variables."""
+    services = {"npm": [], "dns": [], "ca": []}
+    try:
+        rows = command(["docker", "ps", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"]).stdout.decode()
+        for row in rows.splitlines():
+            container_id, name, image = row.split("\t", 2)
+            image = image.split("@", 1)[0]
+            if ":" in image.rsplit("/", 1)[-1]:
+                image = image.rsplit(":", 1)[0]
+            kind = next((key for key, suffix in
+                         (("npm", "jc21/nginx-proxy-manager"),
+                          ("dns", "technitium/dns-server"), ("ca", "smallstep/step-ca"))
+                         if image == suffix or image.endswith("/" + suffix)), None)
+            if not kind:
+                continue
+            networks = json.loads(command(["docker", "inspect", "--format",
+                "{{json .NetworkSettings.Networks}}", container_id]).stdout)
+            services[kind].append({"name": name, "networks": networks or {}})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"npm": [], "dns": [], "ca": []}
+    return services
+
+
+def suggested_network(services, kinds):
+    groups = []
+    for kind in kinds:
+        names = {network for service in services.get(kind, [])
+                 for network in service["networks"] if network not in ("bridge", "host", "none")}
+        if not names:
+            return ""
+        groups.append(names)
+    matches = set.intersection(*groups) if groups else set()
+    return next(iter(matches)) if len(matches) == 1 else ""
+
+
+def suggested_host(services, kind, network, default):
+    matches = [service for service in services.get(kind, []) if network in service["networks"]]
+    if len(matches) != 1:
+        return default
+    service = matches[0]
+    aliases = service["networks"][network].get("Aliases") or []
+    return default if default in aliases else service["name"]
+
+
 def configure():
     if not (os.isatty(0) and os.isatty(1)):
         raise RuntimeError("Interaktive Eingabe erforderlich.")
@@ -165,14 +210,24 @@ def configure():
     zones = parse_zones(zones)
     zone = zones[0]
 
+    services = discover_services()
     networks = {}
+    suggestions = {
+        "NPM_NETWORK_NAME": suggested_network(services, ("npm",)),
+        "CA_NETWORK_NAME": suggested_network(services, ("ca", "dns")),
+    }
     for key in ("NPM_NETWORK_NAME", "CA_NETWORK_NAME"):
         name = compose.get(key, "")
+        default = {"NPM_NETWORK_NAME": "nginx-proxy-manager_default",
+                   "CA_NETWORK_NAME": "ca-dns"}[key]
+        if suggestions[key] and name in ("", default) and name != suggestions[key]:
+            print("Vorhandene Dienste erkannt. Vorgeschlagenes Netzwerk:", suggestions[key])
+            name = ask(key, suggestions[key])
         while not name or subprocess.run(["docker", "network", "inspect", name],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             print("Vorhandene Docker-Netze:")
             print(command(["docker", "network", "ls", "--format", "{{.Name}}"]).stdout.decode().strip())
-            name = ask(key, name)
+            name = ask(key, suggestions[key] or name)
             if not name:
                 raise ValueError("Docker-Netzwerk fehlt.")
         networks[key] = name
@@ -243,7 +298,9 @@ def configure():
         raise ValueError("Ungültiges Technitium-Tokenformat.")
     dns_api(dns_url, "zones/list", token=token)
     settings = dns_api(dns_url, "settings/get", token=token)["response"]
-    desired = compose.get("TECHNITIUM_SERVER_DOMAIN") or f"ns.{zone}"
+    desired = (compose.get("TECHNITIUM_SERVER_DOMAIN")
+               or (settings.get("dnsServerDomain") if services.get("dns") else "")
+               or f"ns.{zone}")
     change_name = settings.get("dnsServerDomain") != desired
     if change_name:
         print("Technitium meldet den Servernamen", settings.get("dnsServerDomain"))
@@ -286,7 +343,15 @@ def configure():
     port = host.get("HOST_AGENT_PORT") or "8765"
     if not port.isdigit() or not 1 <= int(port) <= 65535:
         raise ValueError("Ungültiger Host-Agent-Port.")
-    update_values(COMPOSE_ENV, {**networks, "CA_TLS_HOST": ca_host, "CA_PORT": ca_port,
+    hosts = {}
+    for key, kind, network_key, default in (
+        ("NPM_HOST", "npm", "NPM_NETWORK_NAME", "nginx-proxy-manager"),
+        ("DNS_HOST", "dns", "CA_NETWORK_NAME", "technitium-dns-server"),
+        ("CA_DOCKER_HOST", "ca", "CA_NETWORK_NAME", "step-ca"),
+    ):
+        if compose.get(key, default) == default:
+            hosts[key] = suggested_host(services, kind, networks[network_key], default)
+    update_values(COMPOSE_ENV, {**networks, **hosts, "CA_TLS_HOST": ca_host, "CA_PORT": ca_port,
         "DNS_TEST_NAME": probe, "HOST_AGENT_TLS_NAME": name, "HOST_AGENT_URL": f"https://{name}:{port}",
         "TECHNITIUM_SERVER_DOMAIN": desired})
     update_values(HOST_ENV, {"HOST_AGENT_HOST": gateway, "HOST_AGENT_TLS_NAME": name})
