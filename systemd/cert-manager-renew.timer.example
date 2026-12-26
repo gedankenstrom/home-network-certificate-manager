@@ -1,0 +1,11 @@
+[Unit]
+Description=Check managed ACME certificates every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+RandomizedDelaySec=60
+Unit=cert-manager-renew.service
+
+[Install]
+WantedBy=timers.target

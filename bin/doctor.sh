@@ -62,7 +62,7 @@ check_service_readable() {
 }
 
 [[ "$EUID" -eq 0 ]] || warn "Mit sudo ausführen, damit Docker, systemd und Dateirechte geprüft werden."
-for command_name in docker curl jq openssl python3 systemctl runuser; do
+for command_name in docker curl jq openssl python3 systemctl runuser flock; do
   if command -v "$command_name" >/dev/null 2>&1; then
     ok "$command_name installiert"
   else
@@ -244,6 +244,22 @@ if [[ -r "$NPM_ENV_FILE" ]]; then
     ok "NPM-Token-Refresh-Timer aktiviert"
   else
     warn "NPM-Token-Refresh-Timer ist nicht aktiviert."
+  fi
+  if systemctl is-enabled --quiet cert-manager-renew.timer 2>/dev/null; then
+    ok "Zertifikatserneuerungs-Timer aktiviert"
+  else
+    warn "Zertifikatserneuerungs-Timer ist nicht aktiviert."
+  fi
+  renewal_name="$(read_value "$HOST_ENV_FILE" HOST_AGENT_TLS_NAME || true)"
+  backend_name="$(read_value "$ENV_FILE" HOST_AGENT_TLS_NAME || true)"
+  acme_home="$(read_value "$NPM_ENV_FILE" ACME_HOME || true)"
+  if [[ -z "$renewal_name" || "$renewal_name" != "$backend_name" ]]; then
+    fail "HOST_AGENT_TLS_NAME muss in host-agent.env und .env übereinstimmen."
+  elif [[ -n "$acme_home" ]] && check_file \
+    "$acme_home/${renewal_name}_ecc/${renewal_name}.conf" "ACME-Agent-Konfiguration"; then
+    check_service_readable "$acme_home/${renewal_name}_ecc/${renewal_name}.conf"
+  else
+    warn "Agent-Zertifikat ist nicht im konfigurierten ACME_HOME zur Erneuerung registriert."
   fi
 fi
 

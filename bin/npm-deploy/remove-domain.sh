@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
@@ -31,6 +32,8 @@ DOMAIN="${1,,}"
   || fail "Ungültige Domain oder Domain-Suffix."
 
 [[ "$EUID" -ne 0 ]] || fail "Bitte als unprivilegierten Benutzer ausführen, nicht mit root."
+exec 9>"$ACME_HOME/.management.lock"
+flock -x 9
 [[ -x "$ACME" ]] || fail "acme.sh nicht gefunden: $ACME"
 [[ -s "$TOKEN_FILE" ]] || fail "NPM-API-Token fehlt: $TOKEN_FILE"
 command -v curl >/dev/null || fail "curl fehlt."
@@ -130,7 +133,7 @@ fi
 
 if [[ -d "$ACME_DIR" ]]; then
   echo "Trage Zertifikat aus der acme.sh-Erneuerungsverwaltung aus..."
-  "$ACME" --remove -d "$DOMAIN" --ecc || fail "acme.sh konnte das Zertifikat nicht austragen. NPM und Dateien wurden nicht gelöscht."
+  "$ACME" --home "$ACME_HOME" --config-home "$ACME_HOME" --remove -d "$DOMAIN" --ecc || fail "acme.sh konnte das Zertifikat nicht austragen. NPM und Dateien wurden nicht gelöscht."
 fi
 
 echo "Lösche NPM-Zertifikat $CERT_ID..."
