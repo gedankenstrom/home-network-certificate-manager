@@ -18,7 +18,7 @@ fail() {
 . /etc/os-release
 [[ "${ID:-}" == "debian" ]] || fail "Unterstützt wird Debian. Erkannt: ${PRETTY_NAME:-unbekannt}"
 
-for command_name in python3 curl jq openssl docker systemctl; do
+for command_name in python3 curl jq openssl docker systemctl flock runuser; do
   command -v "$command_name" >/dev/null 2>&1 \
     || fail "$command_name fehlt. Installiere die Debian-Voraussetzungen und starte den Installer erneut."
 done
@@ -135,7 +135,8 @@ management_token_file="$(read_config_value "$INSTALL_DIR/.env" MANAGEMENT_TOKEN_
 create_token_if_missing "$host_agent_token_file" root "$SERVICE_GROUP" 0640 "$SERVICE_GROUP"
 create_token_if_missing "$management_token_file" root root 0600 root
 
-for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-refresh.timer; do
+for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-refresh.timer \
+  cert-manager-renew.service cert-manager-renew.timer; do
   source="$INSTALL_DIR/systemd/$unit.example"
   destination="/etc/systemd/system/$unit"
   install_if_missing "$source" "$destination" root root 0644
@@ -148,5 +149,5 @@ printf '2. Trage NPM-Zugangsdaten in /etc/cert-manager/npm-credentials ein.\n'
 printf '3. Lege öffentliche CA-Zertifikate sowie Host-Agent-Zertifikat und Schlüssel ab.\n'
 printf '4. Prüfe /opt/cert-manager/.env und die externen Docker-Netze.\n'
 printf '5. Starte die Vorprüfung: sudo /opt/cert-manager/bin/doctor.sh\n'
-printf '6. Nach fehlerfreier Vorprüfung: Token-Refresh starten, danach Agent und Timer aktivieren.\n'
+printf '6. Nach fehlerfreier Vorprüfung: Token-Refresh starten, danach Agent und beide Timer aktivieren.\n'
 printf '   Dashboard-Verwaltungstoken liegt unter dem MANAGEMENT_TOKEN_FILE-Pfad aus .env.\n'

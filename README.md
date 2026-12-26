@@ -81,7 +81,7 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
-## Configure the host agent and token refresh timer
+## Configure the host agent and renewal timers
 
 Copy `config/host-agent.env.example` to `/etc/cert-manager/host-agent.env` and `config/npm-deploy.env.example` to `/etc/cert-manager/npm-deploy.env`. Set paths to the installed `acme.sh` executable, ACME home, certificate export directory, NPM URL, token file, NPM credentials file, ACME directory URL, and domain suffix. Ensure the service account can read the token and credentials and can write the ACME and certificate export directories.
 
@@ -91,12 +91,49 @@ Install the systemd templates under the unit names without the `.example` suffix
 sudo cp systemd/cert-manager-host-agent.service.example /etc/systemd/system/cert-manager-host-agent.service
 sudo cp systemd/npm-token-refresh.service.example /etc/systemd/system/npm-token-refresh.service
 sudo cp systemd/npm-token-refresh.timer.example /etc/systemd/system/npm-token-refresh.timer
+sudo cp systemd/cert-manager-renew.service.example /etc/systemd/system/cert-manager-renew.service
+sudo cp systemd/cert-manager-renew.timer.example /etc/systemd/system/cert-manager-renew.timer
 sudo systemctl daemon-reload
 sudo systemctl start npm-token-refresh.service
 sudo systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer
 ```
 
 The example host-agent unit uses `ProtectSystem=strict` and grants write access only to the example ACME and certificate export directories. Update `ReadWritePaths` if those directories differ.
+
+## Automatic certificate renewal
+
+Set `HOST_AGENT_TLS_NAME` to the same DNS name in `.env` and
+`/etc/cert-manager/host-agent.env`. Enrol that name with the configured ACME
+server and DNS plugin as the `cert-manager` account, using `ACME_HOME` for both
+the working and configuration directories. Install its full chain and key at
+the paths in `host-agent.env`, owned by `root:cert-manager` with mode `0640`.
+The agent certificate must be registered in the same ACME home used for NPM
+certificates. Configure the DNS plugin credentials in the protected
+`npm-deploy.env` or its ACME account configuration.
+
+The renewal timer checks registered ECC certificates every 15 minutes. It
+renews when one third of the actual certificate lifetime remains, including
+short-lived Smallstep certificates. NPM deployment hooks run as `cert-manager`.
+The root renewal service verifies the agent chain, hostname and key match before
+installing changed files and restarting the agent. It requires the default
+`/etc/cert-manager/ca/root_ca.crt` trust anchor and agent key/certificate paths
+under `/etc/cert-manager`. Keep the unit's `ReadWritePaths` aligned with any
+custom ACME and export directories. Do not configure a second ACME cron job.
+
+After enrollment and a successful preflight, enable the timer and inspect the
+first run:
+
+```bash
+sudo systemctl start cert-manager-renew.service
+sudo systemctl enable --now cert-manager-renew.timer
+sudo systemctl show cert-manager-renew.service -p Result -p ExecMainStatus
+sudo /opt/cert-manager/bin/doctor.sh
+```
+
+The service logs certificate names and status only. Check the service status
+and ACME configuration if renewal fails. An unsuccessful renewal is retried
+on the next timer run. Existing installations must add the new
+`HOST_AGENT_TLS_NAME` setting and install the new units before enabling it.
 
 ## Management API access
 

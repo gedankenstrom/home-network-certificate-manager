@@ -34,6 +34,10 @@ if [[ -z "$ACME_SERVER_URL" ]]; then
     exit 1
 fi
 
+# Serialize ACME changes with scheduled renewals and deletions.
+exec 9>"$ACME_HOME/.management.lock"
+flock -x 9
+
 for FILE in "$TOKEN_FILE" "$ACME" "$DEPLOY"; do
     [[ -s "$FILE" ]] || {
         echo "FEHLER: Datei fehlt: $FILE" >&2
@@ -68,7 +72,7 @@ if [[ ! -s "${ACME_DIR}/${DOMAIN}.cer" ||
       ! -s "${ACME_DIR}/ca.cer" ]]; then
     echo "Stelle Zertifikat über Smallstep aus..."
 
-    "$ACME" --issue \
+    "$ACME" --home "$ACME_HOME" --config-home "$ACME_HOME" --issue \
         --server "$ACME_SERVER_URL" \
         --dns "$ACME_DNS_API" \
         --dnssleep "$ACME_DNS_SLEEP" \
@@ -117,7 +121,7 @@ fi
 
 echo "Richte automatische Erneuerung und Deployment ein..."
 
-"$ACME" --install-cert \
+"$ACME" --home "$ACME_HOME" --config-home "$ACME_HOME" --install-cert \
     -d "$DOMAIN" \
     --ecc \
     --cert-file "${ACME_DIR}/${DOMAIN}.cer" \
