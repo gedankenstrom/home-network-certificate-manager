@@ -1,0 +1,9 @@
+# Optionaler Zusatz für eine direkt erreichbare Dashboard-Adresse.
+# Ohne diese Datei veröffentlicht der Git-Stack keinen Host-Port.
+services:
+  frontend:
+    ports:
+      - target: 80
+        published: "${HNC_DASHBOARD_PORT:-8080}"
+        host_ip: "${HNC_DASHBOARD_BIND:-127.0.0.1}"
+        protocol: tcp
