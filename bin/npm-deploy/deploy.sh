@@ -89,7 +89,7 @@ CONFIG=$(jq -c --argjson cert_id "$CERT_ID" '{
     http2_support,
     hsts_enabled,
     hsts_subdomains,
-    locations,
+    locations: (.locations // []),
     enabled,
     trust_forwarded_proto
 }' <<< "$HOST")
