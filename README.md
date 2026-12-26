@@ -232,7 +232,14 @@ on the next timer run. Existing installations must add the new
 
 `POST /api/manage/issue`, `POST /api/manage/delete`, and `GET /api/manage/jobs/{job_id}` require `Authorization: Bearer <management-token>`. The expected token is read from `MANAGEMENT_TOKEN_FILE`. The browser keeps the entered token in memory only and sends it only to the same-origin API. Read-only monitoring endpoints remain unauthenticated and expose certificate names, issuer/expiry data, and service status; restrict access to the dashboard at NPM if that information should remain private.
 
-The management credential is shared by operators and has no per-user roles or rate limiting. Use a long random token and deliver it through a secure channel. Serve the dashboard over HTTPS.
+The management credential is shared by operators and has no per-user roles or rate limiting. Use a long random token and deliver it through a secure channel.
+
+**Security:** The dashboard sends the management token in an Authorization
+header. Over plain HTTP, anyone able to observe the connection can read it.
+Use HTTPS with a trusted certificate for all dashboard access, for example
+through an Nginx Proxy Manager proxy host. Restrict direct LAN HTTP access
+with a firewall. The optional LAN binding does not enable TLS or configure a
+firewall. Do not enter the token on an HTTP dashboard.
 
 ## Release status and known limitations
 
@@ -241,8 +248,12 @@ The management credential is shared by operators and has no per-user roles or ra
 - The host-agent link uses TLS with CA and hostname verification. Firewall access to port 8765 should still be restricted to the backend network.
 - Frontend dependencies are locked with `package-lock.json`, Python dependencies are locked with hashes in `backend/requirements.lock`, and the Docker base images are pinned to multi-platform digests.
 - On a fresh Debian 13 test VM, the complete lifecycle was exercised: CA and DNS checks, host-agent TLS, ACME DNS-01 issuance, NPM import and proxy deployment, verified HTTPS responses, and certificate deletion. The updated delete script was integration-tested with a certificate attached in NPM: it removed the SSL association, preserved the proxy host, and deleted the NPM and ACME certificate data successfully.
-- The Debian bootstrap and preflight were exercised on that VM with existing custom configuration. The installer preserved the existing `.env`, host-agent and NPM settings; after enabling the configured timer, `doctor.sh` reported zero errors and zero warnings. A blank-host first setup still needs a separate verification.
-- The Debian bootstrap and preflight automate account, directory, token and systemd-template setup. Docker networks and external CA, DNS and NPM services must already exist; hostnames, credentials, CA files and TLS certificates still require operator configuration.
+- The Debian bootstrap and preflight were exercised on that VM with existing custom configuration. The installer preserved the existing `.env`, host-agent and NPM settings; after enabling the configured timer, `doctor.sh` reported zero errors and zero warnings. A separate clean Debian 13 VM was subsequently used to verify the guided
+  installation with test instances of Step-CA, Technitium and NPM. Service
+  discovery, dashboard health, 180-day issuance, renewal, NPM deployment and
+  test-certificate cleanup succeeded. External services and their networks
+  were prepared for the test; the installer does not provision them.
+- The Debian bootstrap and guided setup automate account, directory, token and systemd-template setup and help configure the runtime. Docker networks and external CA, DNS and NPM services must already exist and be reachable.
 - The MIT license identifies Björn as copyright holder. Confirm that this covers all code included in the release candidate before publication.
 
 ### Mehrere DNS-Zonen
