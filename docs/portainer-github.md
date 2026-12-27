@@ -43,6 +43,13 @@ Weitere Konten und Passwortänderungen verwaltet das Skript mit `add NAME`
 beziehungsweise `passwd NAME`. Den alten Verwaltungsschlüssel braucht das
 Dashboard nicht mehr. Die internen Host-Agent- und NPM-Token bleiben getrennt.
 
+Bei einer bestehenden Installation zuerst die Host-Dateien auf den neuen
+Quellstand aktualisieren und das Dashboard-Konto anlegen. Anschließend den
+Stack mit Images dieses Quellstands aktualisieren. Die Images von `v0.5.0`
+enthalten den neuen Login noch nicht. Einen passenden neueren Release-Tag
+verwenden, sobald dessen Images veröffentlicht sind. Den alten Schlüssel erst
+nach erfolgreicher Anmeldung und Funktionsprüfung entfernen.
+
 Die hinterlegten Anmeldungen für die anderen Weboberflächen lassen sich im
 privaten Terminal auf dem Host lesen
 
