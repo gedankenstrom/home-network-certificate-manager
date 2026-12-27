@@ -23,6 +23,14 @@ jobs:
             -f portainer/stack.github.yaml config --quiet
           docker compose --env-file portainer/stack.github.env.example \
             -f portainer/stack.github.yaml -f portainer/stack.github.lan.yaml config --quiet
+          HNC_BACKEND_CA_IPV4=172.30.68.4 docker compose --env-file portainer/stack.github.env.example \
+            -f portainer/stack.github.yaml -f portainer/stack.github.static-ca.yaml \
+            config --format json | python3 -c '
+          import json, sys
+          networks = json.load(sys.stdin)["services"]["backend"]["networks"]
+          assert "npm" in networks
+          assert networks["ca_dns"]["ipv4_address"] == "172.30.68.4"
+          '
       - name: Build and smoke-test containers
         shell: bash
         run: |

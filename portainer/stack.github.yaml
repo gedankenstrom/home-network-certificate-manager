@@ -58,8 +58,8 @@ services:
         bind:
           create_host_path: false
     networks:
-      - npm
-      - ca_dns
+      npm: {}
+      ca_dns: {}
 
   frontend:
     image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.5.0-rc.1}

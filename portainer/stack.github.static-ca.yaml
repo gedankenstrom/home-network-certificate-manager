@@ -1,0 +1,6 @@
+# Optional für ein bestehendes ca-dns-Netz. Vorher freie Adresse prüfen.
+services:
+  backend:
+    networks:
+      ca_dns:
+        ipv4_address: ${HNC_BACKEND_CA_IPV4:?Set HNC_BACKEND_CA_IPV4}

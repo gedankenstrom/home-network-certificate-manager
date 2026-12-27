@@ -128,8 +128,12 @@ def check_existing():
 
 def make_compose(state, images):
     net = ipaddress.ip_network(state["subnet"])
+    if net.version != 4 or net.prefixlen > 24:
+        raise ValueError("Für das Dienstnetz wird ein IPv4-Subnetz bis /24 benötigt.")
     dns_ip = str(net.network_address + 2)
     ca_ip = str(net.network_address + 3)
+    # Keep fixed service addresses outside the pool used by Docker's allocator.
+    dynamic_pool = str(list(net.subnets(prefixlen_diff=1))[1])
     lan = state["lan"]
     admin_hosts = ["127.0.0.1"] + ([lan] if state["lan_admin"] else [])
     ports = lambda hosts, port, proto="tcp": [
@@ -160,7 +164,9 @@ def make_compose(state, images):
             },
         },
         "networks": {
-            "ca": {"name": "ca-dns", "ipam": {"config": [{"subnet": str(net)}]}},
+            "ca": {"name": "ca-dns", "ipam": {"config": [
+                {"subnet": str(net), "ip_range": dynamic_pool}
+            ]}},
             "npm": {"name": "nginx-proxy-manager_default"},
         },
         "volumes": {"dns-data": {}, "npm-data": {}, "npm-le": {}},
@@ -310,7 +316,8 @@ def provision(state, resume=False):
          "--ca-config", str(ca_config), "--apply"])
     # The helper preserves the CA config owner and creates a protected backup.
     compose_file = STACK / "compose.yaml"
-    write_private(compose_file, json.dumps(make_compose(state, images), indent=2) + "\n")
+    if not resume or not compose_file.exists():
+        write_private(compose_file, json.dumps(make_compose(state, images), indent=2) + "\n")
     compose = ["docker", "compose", "-p", "hnc-services", "-f", str(compose_file)]
     run(compose + ["config", "--quiet"])
     ensure_hosts(state["zone"])

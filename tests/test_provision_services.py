@@ -41,6 +41,25 @@ class ProvisionServicesTests(unittest.TestCase):
             self.assertEqual([p["host_ip"] for p in bindings], ["127.0.0.1"])
         self.assertNotIn("password", json.dumps(compose).lower().replace("password-file", "").replace("step-password", ""))
 
+    def test_dynamic_addresses_exclude_fixed_service_addresses(self):
+        compose = provision.make_compose(self.state, self.images)
+        config = compose["networks"]["ca"]["ipam"]["config"][0]
+        subnet = ipaddress.ip_network(config["subnet"])
+        pool = ipaddress.ip_network(config["ip_range"])
+        self.assertTrue(pool.subnet_of(subnet))
+        self.assertEqual(str(pool), "172.30.68.128/25")
+        for service in ("step-ca", "technitium-dns-server"):
+            address = ipaddress.ip_address(
+                compose["services"][service]["networks"]["ca"]["ipv4_address"])
+            self.assertIn(address, subnet)
+            self.assertNotIn(address, pool)
+        self.assertIn("--resolver=172.30.68.2", compose["services"]["step-ca"]["command"])
+
+    def test_rejects_too_small_service_subnet(self):
+        self.state["subnet"] = "172.30.68.0/28"
+        with self.assertRaises(ValueError):
+            provision.make_compose(self.state, self.images)
+
     def test_explicit_lan_admin_binding(self):
         self.state["lan_admin"] = True
         compose = provision.make_compose(self.state, self.images)
