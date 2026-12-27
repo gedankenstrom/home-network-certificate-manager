@@ -2,8 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ShieldCheck, LayoutDashboard, Award, Server, RefreshCw, Settings,
   Activity, Clock, LockKeyhole, AlertTriangle, CheckCircle2, XCircle, Trash2, Plus, ArrowLeft,
-  Globe, Network, ExternalLink,
+  Globe, Network, ExternalLink, LogOut,
 } from "lucide-react";
+import { AcmeView, CaView } from "./OperationsViews";
+import { AuthGate, type AuthSession } from "./Login";
+import { apiFetch } from "./api";
+import { JobProgress } from "./JobProgress";
+import { SystemView, SettingsView, readRefreshSeconds, saveRefreshSeconds } from "./SystemViews";
 
 type ApiStatus = {
   status: string;
@@ -44,6 +49,9 @@ type CaCertificate = {
   days_remaining?: number;
   status: "valid" | "warning" | "critical" | "expired" | "not_yet_valid" | "error";
   error?: string;
+  serial_number?: string;
+  sha256_fingerprint?: string;
+  signature_algorithm?: string;
 };
 
 type CaCheck = {
@@ -53,7 +61,7 @@ type CaCheck = {
   error?: string;
 };
 
-type CaResponse = {
+export type CaResponse = {
   status: "ok" | "warning" | "critical" | "error";
   checked_at: string;
   health: CaCheck;
@@ -130,9 +138,9 @@ function caCertificateStatusLabel(status?: CaCertificate["status"]) {
   }
 }
 
-type ManagementStart = { job_id: string; status: "queued" | "running"; domain: string; action: "issue" | "delete" };
+type ManagementStart = { job_id: string; status: "queued" | "running"; domain: string; action: "issue" | "delete" | "renew" };
 type ManagementJob = {
-  job_id: string; domain: string; action: "issue" | "delete";
+  job_id: string; domain: string; action: "issue" | "delete" | "renew";
   status: "queued" | "running" | "completed" | "failed";
   success: boolean | null; returncode: number | null; logs: string;
   created_at: string; updated_at: string; started_at?: string | null; finished_at?: string | null;
@@ -148,11 +156,19 @@ function isAllowedDomain(domain: string, zones: string[]) {
 }
 
 export default function App() {
-  const [page, setPage] = useState<"dashboard" | "certificates">("dashboard");
+  return <AuthGate>{(session, logout) => <Dashboard session={session} logout={logout} />}</AuthGate>;
+}
+
+function Dashboard({ session, logout }: { session: AuthSession; logout: () => Promise<void> }) {
+  const [page, setPage] = useState<"dashboard" | "certificates" | "ca" | "acme" | "system" | "settings">("dashboard");
+  const [refreshSeconds, setRefreshSeconds] = useState(readRefreshSeconds);
+  const changeRefreshSeconds = (value: number) => {
+    saveRefreshSeconds(value);
+    setRefreshSeconds(value);
+  };
   const [newDomain, setNewDomain] = useState("");
   const [domainZones, setDomainZones] = useState<string[]>([]);
   const [serviceLinks, setServiceLinks] = useState<{ name: string; url: string }[]>([]);
-  const [managementToken, setManagementToken] = useState("");
   const [issueBusy, setIssueBusy] = useState(false);
   const [deleteDomain, setDeleteDomain] = useState<string | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
@@ -170,12 +186,12 @@ export default function App() {
 
   const loadData = useCallback(async () => {
     const [apiResult, certResult, caResult, infraResult, policyResult, linksResult] = await Promise.allSettled([
-      fetch("/api", { cache: "no-store" }),
-      fetch("/api/certificates", { cache: "no-store" }),
-      fetch("/api/ca", { cache: "no-store" }),
-      fetch("/api/infrastructure", { cache: "no-store" }),
-      fetch("/api/domain-policy", { cache: "no-store" }),
-      fetch("/api/service-links", { cache: "no-store" }),
+      apiFetch("/api", { cache: "no-store" }),
+      apiFetch("/api/certificates", { cache: "no-store" }),
+      apiFetch("/api/ca", { cache: "no-store" }),
+      apiFetch("/api/infrastructure", { cache: "no-store" }),
+      apiFetch("/api/domain-policy", { cache: "no-store" }),
+      apiFetch("/api/service-links", { cache: "no-store" }),
     ]);
 
     try {
@@ -230,17 +246,16 @@ export default function App() {
 
   useEffect(() => {
     void loadData();
-    const timer = window.setInterval(() => void loadData(), 60_000);
+    const timer = window.setInterval(() => void loadData(), refreshSeconds * 1000);
     return () => window.clearInterval(timer);
-  }, [loadData]);
+  }, [loadData, refreshSeconds]);
 
   const certificates = certificateData?.certificates ?? [];
 
   const watchJob = async (jobId: string): Promise<ManagementJob> => {
     for (;;) {
-      const response = await fetch(`/api/manage/jobs/${encodeURIComponent(jobId)}`, {
+      const response = await apiFetch(`/api/manage/jobs/${encodeURIComponent(jobId)}`, {
         cache: "no-store",
-        headers: { Authorization: `Bearer ${managementToken}` },
       });
       const job = await response.json() as ManagementJob & { detail?: string };
       if (!response.ok) throw new Error(job.detail || "Auftragsstatus konnte nicht geladen werden.");
@@ -250,13 +265,11 @@ export default function App() {
     }
   };
 
-  const startJob = async (action: "issue" | "delete", domain: string): Promise<ManagementJob> => {
-    if (!managementToken.trim()) throw new Error("Bitte den Verwaltungsschlüssel eingeben.");
-    const response = await fetch(`/api/manage/${action}`, {
+  const startJob = async (action: "issue" | "delete" | "renew", domain: string): Promise<ManagementJob> => {
+    const response = await apiFetch(`/api/manage/${action}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${managementToken}`,
       },
       body: JSON.stringify(action === "delete" ? { domain, confirmation: domain } : { domain }),
     });
@@ -311,6 +324,21 @@ export default function App() {
     } finally { setDeleteBusy(false); }
   };
 
+  const [renewBusy, setRenewBusy] = useState(false);
+  const renewCertificate = async (domain: string) => {
+    setRenewBusy(true);
+    setActionMessage(null);
+    setCurrentJob(null);
+    try {
+      const job = await startJob("renew", domain);
+      if (!job.success) throw new Error(job.logs || job.error || "Erneuerung fehlgeschlagen.");
+      setActionMessage({ kind: "success", text: `Zertifikat für ${domain} wurde erneuert.` });
+      await loadData();
+    } catch (error) {
+      setActionMessage({ kind: "error", text: error instanceof Error ? error.message : "Erneuerung fehlgeschlagen." });
+    } finally { setRenewBusy(false); }
+  };
+
   return (
     <div className="layout">
       <aside className="sidebar">
@@ -322,12 +350,17 @@ export default function App() {
         <nav>
           <a href="#dashboard" className={page === "dashboard" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("dashboard"); setActionMessage(null); }}><LayoutDashboard size={18} /> Dashboard</a>
           <a href="#certificates" className={page === "certificates" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("certificates"); setActionMessage(null); }}><Award size={18} /> Zertifikate</a>
-          <a><Server size={18} /> Certificate Authority</a>
-          <a><RefreshCw size={18} /> ACME &amp; Erneuerung</a>
-          <a><Activity size={18} /> Systemstatus</a>
+          <a href="#ca" className={page === "ca" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("ca"); setActionMessage(null); }}><Server size={18} /> Certificate Authority</a>
+          <a href="#acme" className={page === "acme" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("acme"); setActionMessage(null); }}><RefreshCw size={18} /> ACME &amp; Erneuerung</a>
+          <a href="#system" className={page === "system" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("system"); setActionMessage(null); }}><Activity size={18} /> Systemstatus</a>
         </nav>
         <div className="sidebar-bottom">
-          <a><Settings size={18} /> Einstellungen</a>
+          <a href="#settings" className={page === "settings" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("settings"); setActionMessage(null); }}><Settings size={18} /> Einstellungen</a>
+          <div className="signed-in">
+            <span className="account-avatar" aria-hidden="true">{session.username.slice(0, 2).toUpperCase()}</span>
+            <div className="account-info"><span>Angemeldet als</span><strong title={session.username}>{session.username}</strong></div>
+            <button type="button" title="Abmelden" aria-label="Abmelden" onClick={() => void logout()}><LogOut size={17} /></button>
+          </div>
           <div className="version">VERSION 0.5.0</div>
         </div>
       </aside>
@@ -336,8 +369,8 @@ export default function App() {
         <header>
           <div>
             <div className="eyebrow">HOME NETWORK / PKI</div>
-            <h1>{page === "dashboard" ? "Dashboard" : "Zertifikate"}</h1>
-            <p>{page === "dashboard" ? "Überblick über deine interne Zertifikatsinfrastruktur." : "Einzelne interne Host-Zertifikate ausstellen und verwalten."}</p>
+            <h1>{{ dashboard: "Dashboard", certificates: "Zertifikate", ca: "Certificate Authority", acme: "ACME & Erneuerung", system: "Systemstatus", settings: "Einstellungen" }[page]}</h1>
+            <p>{{ dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Status und öffentliche Zertifikatsdaten deiner Smallstep CA.", acme: "ACME-Verbindung und automatische Zertifikatserneuerung überwachen.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
           </div>
           <div className="readonly"><LockKeyhole size={15} /> {page === "dashboard" ? "Monitoring" : "Verwaltung"}</div>
         </header>
@@ -541,20 +574,30 @@ export default function App() {
               }}>
                 <RefreshCw size={15} /> Jetzt aktualisieren
               </button>
-              <small>Automatisch alle 60 Sekunden</small>
+                <small>Automatisch alle {refreshSeconds} Sekunden</small>
             </div>
           </div>
         </section>
 
           </>
+        ) : page === "ca" ? (
+          <CaView data={caData} error={caLoadError} refresh={() => void loadData()} />
+        ) : page === "acme" ? (
+          <AcmeView renew={renewCertificate}
+            busy={renewBusy} message={actionMessage} refreshSeconds={refreshSeconds}
+            job={currentJob?.action === "renew" ? currentJob : null} />
+        ) : page === "system" ? (
+          <SystemView refreshSeconds={refreshSeconds} />
+        ) : page === "settings" ? (
+          <SettingsView refreshSeconds={refreshSeconds} setRefreshSeconds={changeRefreshSeconds} />
         ) : (
-          <>
+          <div className="certificate-view">
             <div className="section-heading">
               <h2>Host-Zertifikate verwalten</h2>
               <span>{certificateData?.total ?? 0} erkannte Zertifikate</span>
             </div>
 
-            <section className="panel" style={{ marginBottom: 20 }}>
+            <section className="panel certificate-form-panel">
               <div className="issue-guide">
                 <div className="issue-heading">
                   <div className="issue-icon"><Award size={22} /></div>
@@ -585,74 +628,42 @@ export default function App() {
                   <span><b>Automatische DNS-Prüfung</b> · Der Certificate Manager erstellt und entfernt den benötigten ACME-TXT-Eintrag selbst.</span>
                 </div>
               </div>
-              <label style={{ display: "grid", gap: 7, marginBottom: 16, maxWidth: 480 }}>
-                <span style={{ fontSize: 13, opacity: 0.8 }}>Verwaltungsschlüssel</span>
-                <input
-                  type="password"
-                  value={managementToken}
-                  onChange={(event) => setManagementToken(event.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Bearer-Token eingeben"
-                  style={{ width: "100%", boxSizing: "border-box", border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "11px 12px", background: "rgba(255,255,255,.04)", color: "inherit" }}
-                />
-                <small>Der Schlüssel bleibt nur bis zum Neuladen dieser Seite im Arbeitsspeicher.</small>
-              </label>
               <form onSubmit={(event) => { event.preventDefault(); void issueCertificate(); }} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "end" }}>
                 <label style={{ display: "grid", gap: 7, flex: "1 1 300px", minWidth: 0 }}>
                   <span style={{ fontSize: 13, opacity: 0.8 }}>Vollständiger Hostname</span>
                   <input value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder={domainZones[0] ? `ha.${domainZones[0]}` : "Hostname"} autoComplete="off" spellCheck={false}
                     style={{ width: "100%", boxSizing: "border-box", border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "11px 12px", background: "rgba(255,255,255,.04)", color: "inherit" }} />
                 </label>
-                <button type="submit" disabled={issueBusy || !domainZones.length || !newDomain.trim() || !managementToken.trim()} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, border: 0, borderRadius: 8, padding: "11px 16px", background: "#2563eb", color: "white", cursor: issueBusy ? "wait" : "pointer", opacity: issueBusy || !domainZones.length || !newDomain.trim() || !managementToken.trim() ? .6 : 1 }}>
+                <button type="submit" disabled={issueBusy || !domainZones.length || !newDomain.trim()} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8, border: 0, borderRadius: 8, padding: "11px 16px", background: "#2563eb", color: "white", cursor: issueBusy ? "wait" : "pointer", opacity: issueBusy || !domainZones.length || !newDomain.trim() ? .6 : 1 }}>
                   <Plus size={16} /> {issueBusy ? "Wird ausgestellt …" : "Zertifikat ausstellen"}
                 </button>
               </form>
             </section>
 
-            {currentJob && (
-              <section className="panel" style={{ marginBottom: 20 }}>
-                <div className="panel-title">
-                  <Activity />
-                  {currentJob.action === "issue" ? "Zertifikat wird ausgestellt" : "Zertifikat wird gelöscht"}
-                  <span style={{ marginLeft: "auto", fontSize: 12, opacity: .75 }}>
-                    {currentJob.status === "queued" ? "Warteschlange" :
-                     currentJob.status === "running" ? "Läuft" :
-                     currentJob.success ? "Abgeschlossen" : "Fehlgeschlagen"}
-                  </span>
-                </div>
-                <strong style={{ display: "block", marginBottom: 10 }}>{currentJob.domain}</strong>
-                <pre aria-live="polite" style={{
-                  margin: 0, padding: 14, maxHeight: 320, overflow: "auto",
-                  whiteSpace: "pre-wrap", overflowWrap: "anywhere",
-                  borderRadius: 8, background: "rgba(0,0,0,.28)",
-                  fontSize: 12, lineHeight: 1.55, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
-                }}>{currentJob.logs || "Warte auf erste Ausgabe …"}</pre>
-              </section>
-            )}
+            {currentJob && <JobProgress job={currentJob} />}
 
-            {actionMessage && (
-              <div role="status" className="panel" style={{ marginBottom: 20, borderLeft: `3px solid ${actionMessage.kind === "success" ? "#22c55e" : "#ef4444"}` }}>
+            {actionMessage && !currentJob && (
+              <div role="status" className={`action-notice ${actionMessage.kind}`}>
                 <div className="panel-title">{actionMessage.kind === "success" ? <CheckCircle2 /> : <AlertTriangle />} {actionMessage.kind === "success" ? "Aktion abgeschlossen" : "Aktion fehlgeschlagen"}</div>
                 <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{actionMessage.text}</p>
               </div>
             )}
 
-            <section className="panel">
+            <section className="panel certificate-list-panel">
               <div className="panel-title"><Award /> Vorhandene Zertifikate</div>
               {loading && !certificateData ? (
                 <div className="empty"><Clock size={27} /><strong>Zertifikate werden geladen</strong></div>
               ) : certificates.length === 0 ? (
                 <div className="empty"><Award size={27} /><strong>Keine Zertifikate gefunden</strong><span>Nach der Ausstellung erscheinen Zertifikate hier.</span></div>
               ) : (
-                <div style={{ overflowX: "auto" }}>
+                <div className="certificate-list">
                   {certificates.map((cert) => (
-                    <div className="infra-row" key={cert.domain} style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", paddingTop: 14, paddingBottom: 14 }}>
-                      <div style={{ minWidth: 180, flex: "1 1 220px" }}>
+                    <div className="certificate-row" key={cert.domain}>
+                      <div className="certificate-details">
                         <strong style={{ display: "block", overflowWrap: "anywhere" }}>{cert.domain}</strong>
                         <small style={{ display: "block", marginTop: 4, opacity: .75 }}>Ablauf: {formatDate(cert.not_after)}{typeof cert.days_remaining === "number" ? ` · noch ${cert.days_remaining} Tage` : ""}</small>
                       </div>
-                      <b className={statusClass(cert.status)} style={{ whiteSpace: "nowrap" }}>{statusLabel(cert.status)}</b>
+                      <b className={`certificate-status ${statusClass(cert.status)}`}>{statusLabel(cert.status)}</b>
                       <button type="button" onClick={() => { setDeleteDomain(cert.domain); setDeleteConfirmation(""); }} style={{ display: "inline-flex", alignItems: "center", gap: 7, border: "1px solid rgba(239,68,68,.45)", borderRadius: 8, padding: "8px 11px", background: "transparent", color: "#ef7777", cursor: "pointer" }}>
                         <Trash2 size={15} /> Löschen
                       </button>
@@ -660,7 +671,7 @@ export default function App() {
                   ))}
                 </div>
               )}
-              <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <div className="certificate-list-footer">
                 <button type="button" onClick={() => void loadData()} style={{ display: "inline-flex", alignItems: "center", gap: 8, border: "1px solid rgba(255,255,255,.16)", borderRadius: 8, padding: "9px 12px", background: "transparent", color: "inherit", cursor: "pointer" }}><RefreshCw size={15} /> Liste aktualisieren</button>
                 <small>Es werden nur Zertifikate angezeigt, die das Backend im Zertifikatsverzeichnis erkennt.</small>
               </div>
@@ -678,14 +689,14 @@ export default function App() {
                   </label>
                   <div style={{ display: "flex", justifyContent: "end", gap: 10, flexWrap: "wrap" }}>
                     <button type="button" disabled={deleteBusy} onClick={() => { setDeleteDomain(null); setDeleteConfirmation(""); }} style={{ border: "1px solid rgba(255,255,255,.18)", borderRadius: 8, padding: "10px 14px", background: "transparent", color: "inherit", cursor: "pointer" }}>Abbrechen</button>
-                    <button type="button" disabled={deleteBusy || !managementToken.trim() || deleteConfirmation.trim().toLowerCase() !== deleteDomain} onClick={() => void removeCertificate()} style={{ display: "inline-flex", alignItems: "center", gap: 8, border: 0, borderRadius: 8, padding: "10px 14px", background: "#b91c1c", color: "white", cursor: "pointer", opacity: deleteBusy || !managementToken.trim() || deleteConfirmation.trim().toLowerCase() !== deleteDomain ? .5 : 1 }}>
+                    <button type="button" disabled={deleteBusy || deleteConfirmation.trim().toLowerCase() !== deleteDomain} onClick={() => void removeCertificate()} style={{ display: "inline-flex", alignItems: "center", gap: 8, border: 0, borderRadius: 8, padding: "10px 14px", background: "#b91c1c", color: "white", cursor: "pointer", opacity: deleteBusy || deleteConfirmation.trim().toLowerCase() !== deleteDomain ? .5 : 1 }}>
                       <Trash2 size={15} /> {deleteBusy ? "Wird gelöscht …" : "Endgültig löschen"}
                     </button>
                   </div>
                 </div>
               </div>
             )}
-          </>
+          </div>
         )}
 
         <footer>Home Network Certificate Manager <span>·</span> Internal PKI Monitoring</footer>

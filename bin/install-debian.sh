@@ -80,6 +80,7 @@ find "$INSTALL_DIR/bin" -type f \( -name '*.sh' -o -name '*.py' \) \
 chmod 0750 "$INSTALL_DIR/host-agent/agent.py"
 
 install -d -o root -g "$SERVICE_GROUP" -m 0750 /etc/cert-manager /etc/cert-manager/ca
+install -d -o root -g "$SERVICE_GROUP" -m 0750 /etc/cert-manager/auth
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 \
   /var/lib/cert-manager/acme \
   /var/lib/cert-manager/certs \
@@ -153,11 +154,8 @@ create_token_if_missing() {
   printf 'Zufallstoken erzeugt: %s (Wert nicht angezeigt)\n' "$path"
 }
 host_agent_token_file="$(read_config_value "$INSTALL_DIR/.env" HOST_AGENT_TOKEN_FILE)"
-management_token_file="$(read_config_value "$INSTALL_DIR/.env" MANAGEMENT_TOKEN_FILE)"
 [[ -n "$host_agent_token_file" ]] || fail "HOST_AGENT_TOKEN_FILE fehlt in $INSTALL_DIR/.env"
-[[ -n "$management_token_file" ]] || fail "MANAGEMENT_TOKEN_FILE fehlt in $INSTALL_DIR/.env"
 create_token_if_missing "$host_agent_token_file" root "$SERVICE_GROUP" 0640 "$SERVICE_GROUP"
-create_token_if_missing "$management_token_file" root root 0600 root
 
 for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-refresh.timer \
   cert-manager-renew.service cert-manager-renew.timer; do
@@ -181,7 +179,7 @@ printf '3. Lege öffentliche CA-Zertifikate sowie Host-Agent-Zertifikat und Schl
 printf '4. Prüfe /opt/cert-manager/.env und die externen Docker-Netze.\n'
 printf '5. Starte die Vorprüfung: sudo /opt/cert-manager/bin/doctor.sh\n'
 printf '6. Nach fehlerfreier Vorprüfung: Token-Refresh starten, danach Agent und beide Timer aktivieren.\n'
-printf '   Dashboard-Verwaltungstoken liegt unter dem MANAGEMENT_TOKEN_FILE-Pfad aus .env.\n'
+printf '   Dashboard-Konten mit sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py init einrichten.\n'
 
 python3 "$INSTALL_DIR/bin/configure.py" --show-links
 

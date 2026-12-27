@@ -28,19 +28,23 @@ def needs_renewal(start, end, now):
     return end - now <= (end - start) / 3
 
 
-def worker():
+def worker(target=None):
     if os.geteuid() != pwd.getpwnam("cert-manager").pw_uid:
         raise ValueError("ACME muss als cert-manager laufen")
     home = Path(os.environ["ACME_HOME"])
     acme = os.environ["ACME_BIN"]
     env = dict(os.environ, LE_WORKING_DIR=str(home), LE_CONFIG_HOME=str(home))
     failed = False
+    found = False
     with (home / ".management.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for directory in sorted(home.glob("*_ecc")):
             name = directory.name[:-4]
             if not DOMAIN.fullmatch(name) or not (directory / (name + ".conf")).is_file():
                 continue
+            if target is not None and name != target:
+                continue
+            found = True
             cert = directory / (name + ".cer")
             pending = home / (".renew-pending-" + name)
             try:
@@ -49,7 +53,7 @@ def worker():
                 values = dict(line.split("=", 1) for line in dates)
                 start = email.utils.parsedate_to_datetime(values["notBefore"])
                 end = email.utils.parsedate_to_datetime(values["notAfter"])
-                if not pending.exists() and not needs_renewal(start, end, datetime.now(timezone.utc)):
+                if target is None and not pending.exists() and not needs_renewal(start, end, datetime.now(timezone.utc)):
                     continue
                 print("Erneuere:", name, flush=True)
                 pending.touch(mode=0o600, exist_ok=True)
@@ -67,7 +71,7 @@ def worker():
             except (OSError, ValueError, KeyError, subprocess.SubprocessError, RuntimeError) as error:
                 print("Erneuerung fehlgeschlagen:", name, type(error).__name__, flush=True)
                 failed = True
-    return int(failed)
+    return int(failed or (target is not None and not found))
 
 
 def read_owned_file(directory_fd, name, uid):
@@ -133,6 +137,10 @@ def sync_agent():
 def main():
     if sys.argv[1:] == ["--worker"]:
         return worker()
+    if len(sys.argv) == 4 and sys.argv[1:3] == ["--worker", "--domain"]:
+        if not DOMAIN.fullmatch(sys.argv[3]):
+            return 1
+        return worker(sys.argv[3])
     if sys.argv[1:] or os.geteuid() != 0:
         print("Als root ohne Argumente starten.", file=sys.stderr)
         return 1

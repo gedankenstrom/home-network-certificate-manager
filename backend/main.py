@@ -13,8 +13,14 @@ import re
 import json
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.x509.oid import NameOID
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+import auth
 
 from domain_policy import allowed_domain, configured_zones
 from service_links import public_links
@@ -40,6 +46,13 @@ app = FastAPI(
     description="Zentrale Verwaltung und Überwachung der Home-Network-PKI",
     version=APP_VERSION
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    if request.url.path == "/api/auth/login":
+        return JSONResponse({"detail": "Ungültige Anmeldedaten."}, status_code=400)
+    return await request_validation_exception_handler(request, error)
 
 
 def get_name_attribute(name, oid):
@@ -196,7 +209,9 @@ def read_ca_certificate(filename, display_name):
             "not_after": not_after.isoformat(),
             "days_remaining": days_remaining,
             "status": status,
-            "serial_number": format(certificate.serial_number, "x")
+            "serial_number": format(certificate.serial_number, "x"),
+            "sha256_fingerprint": certificate.fingerprint(hashes.SHA256()).hex(":").upper(),
+            "signature_algorithm": certificate.signature_algorithm_oid.dotted_string
         }
     except Exception as error:
         return {
@@ -350,9 +365,6 @@ HOST_AGENT_TOKEN_FILE = Path(
 HOST_AGENT_CA_FILE = Path(
     os.environ.get("HOST_AGENT_CA_FILE", CA_ROOT_CERT)
 )
-MANAGEMENT_TOKEN_FILE = Path(
-    os.environ.get("MANAGEMENT_TOKEN_FILE", "/run/secrets/management-token")
-)
 MANAGED_DOMAIN_ZONES = configured_zones()
 
 
@@ -403,29 +415,88 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
     return result
 
 
-def require_management_token(authorization: str | None = Header(default=None)):
+sessions = auth.Sessions()
+COOKIE_NAME = "hnc_session"
+COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "true").lower() != "false"
+
+
+def current_session(request):
     try:
-        expected = MANAGEMENT_TOKEN_FILE.read_text().strip()
-    except OSError:
-        raise HTTPException(status_code=503, detail="Verwaltungszugriff ist nicht konfiguriert.")
-    if not expected:
-        raise HTTPException(status_code=503, detail="Verwaltungszugriff ist nicht konfiguriert.")
-    scheme, separator, supplied = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not separator or not hmac.compare_digest(
-        supplied.encode("utf-8"), expected.encode("utf-8")
-    ):
-        raise HTTPException(status_code=401, detail="Authentifizierung erforderlich.", headers={"WWW-Authenticate": "Bearer"})
+        users = auth.load_users()
+    except (OSError, ValueError, TypeError):
+        return None, False
+    return sessions.resolve(request.cookies.get(COOKIE_NAME, ""), users), True
+
+
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    path = request.url.path
+    if (path == "/api" or path.startswith("/api/")) and path != "/api/auth/login":
+        session, configured = current_session(request)
+        if not configured:
+            return JSONResponse({"detail": "Benutzerverwaltung ist nicht konfiguriert."}, status_code=503)
+        if not session:
+            return JSONResponse({"detail": "Anmeldung erforderlich."}, status_code=401)
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not hmac.compare_digest(
+            request.headers.get("X-CSRF-Token", "").encode(), session["csrf"].encode()
+        ):
+            return JSONResponse({"detail": "Sicherheitsprüfung fehlgeschlagen."}, status_code=403)
+        request.state.session = session
+    response = await call_next(request)
+    if path == "/api" or path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginRequest, request: Request):
+    if (request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
+            or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")):
+        raise HTTPException(status_code=403, detail="Anmeldung nur von der Dashboard-Seite möglich.")
+    try:
+        users = auth.load_users()
+        result = sessions.login(payload.username, payload.password, users)
+    except (OSError, ValueError, TypeError):
+        raise HTTPException(status_code=503, detail="Benutzerverwaltung ist nicht konfiguriert.")
+    except OverflowError:
+        raise HTTPException(status_code=429, detail="Zu viele Anmeldeversuche. Bitte später erneut versuchen.")
+    if not result:
+        raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist falsch.")
+    token, csrf = result
+    sessions.logout(request.cookies.get(COOKIE_NAME, ""))
+    response = JSONResponse({"username": payload.username, "csrf": csrf})
+    response.set_cookie(COOKIE_NAME, token, max_age=auth.SESSION_SECONDS, path="/",
+                        secure=COOKIE_SECURE, httponly=True, samesite="strict")
+    return response
+
+
+@app.get("/api/auth/session")
+def session_info(request: Request):
+    return request.state.session
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request):
+    sessions.logout(request.cookies.get(COOKIE_NAME, ""))
+    response = JSONResponse({"status": "ok"})
+    response.delete_cookie(COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="strict")
+    return response
 
 
 def start_host_agent_job(action, domain):
-    if action not in ("issue", "delete"):
+    if action not in ("issue", "delete", "renew"):
         raise HTTPException(status_code=400, detail="Unzulässige Verwaltungsaktion.")
     if not validate_managed_domain(domain):
         raise HTTPException(status_code=400, detail="Die Domain muss zu einer konfigurierten DNS-Zone gehören.")
     return host_agent_request(f"/{action}", method="POST", payload={"domain": domain}, timeout=10)
 
 
-@app.post("/api/manage/issue", dependencies=[Depends(require_management_token)])
+@app.post("/api/manage/issue")
 def api_manage_issue(payload: dict):
     domain = payload.get("domain", "")
     if not isinstance(domain, str):
@@ -433,7 +504,7 @@ def api_manage_issue(payload: dict):
     return start_host_agent_job("issue", domain.lower())
 
 
-@app.post("/api/manage/delete", dependencies=[Depends(require_management_token)])
+@app.post("/api/manage/delete")
 def api_manage_delete(payload: dict):
     domain = payload.get("domain", "")
     confirmation = payload.get("confirmation", "")
@@ -445,7 +516,69 @@ def api_manage_delete(payload: dict):
     return start_host_agent_job("delete", domain)
 
 
-@app.get("/api/manage/jobs/{job_id}", dependencies=[Depends(require_management_token)])
+@app.get("/api/acme")
+def api_acme():
+    directory = request_smallstep(ACME_DIRECTORY_PATH)
+    try:
+        renewal = host_agent_request("/renewal/status")
+    except HTTPException:
+        renewal = {"available": False, "error": "Erneuerungsstatus des Host-Agenten nicht erreichbar."}
+    return {"checked_at": datetime.now(timezone.utc).isoformat(),
+            "directory": directory, "renewal": renewal}
+
+
+@app.get("/api/system-status")
+def api_system_status():
+    ca = read_ca_status()
+    infrastructure = read_infrastructure_status()
+    certificates = api_certificates()
+    try:
+        renewal = host_agent_request("/renewal/status")
+        agent = bool(renewal.get("available"))
+    except HTTPException:
+        renewal, agent = {}, False
+    timer = renewal.get("timer") or {}
+    service = renewal.get("service") or {}
+    checks = [
+        {"name": "Step-CA", "ok": ca["health"]["reachable"]},
+        {"name": "ACME", "ok": ca["acme"]["reachable"]},
+        {"name": "CA-Zertifikate", "ok": ca["status"] == "ok"},
+        *[{"name": name, "ok": infrastructure[key]["reachable"]}
+          for name, key in (("Nginx Proxy Manager", "nginx_proxy_manager"),
+                            ("Technitium DNS", "technitium_dns"),
+                            ("Technitium Webinterface", "technitium_web"))],
+        {"name": "Host-Agent", "ok": agent},
+        {"name": "Erneuerungstimer", "ok": timer.get("ActiveState") == "active"},
+        {"name": "Letzte Erneuerungsprüfung", "ok": service.get("Result") == "success"},
+    ]
+    certificate_alerts = sum(certificates[key] for key in ("warning", "critical", "expired", "errors"))
+    return {"checked_at": datetime.now(timezone.utc).isoformat(),
+            "status": "ok" if all(c["ok"] for c in checks) and not certificate_alerts else "warning",
+            "checks": checks, "timer": timer,
+            "certificates": {key: certificates[key] for key in
+                             ("total", "valid", "warning", "critical", "expired", "errors")}}
+
+
+@app.get("/api/settings")
+def api_settings():
+    # Explicit allowlist. Never return tokens, credentials or private key paths.
+    return {"version": APP_VERSION, "managed_zones": list(MANAGED_DOMAIN_ZONES),
+            "ca": {"host": CA_TLS_HOST, "port": CA_PORT},
+            "npm": {"host": NPM_HOST, "port": NPM_PORT},
+            "dns": {"host": DNS_HOST, "port": DNS_PORT, "web_port": DNS_WEB_PORT,
+                    "test_name": DNS_TEST_NAME},
+            "renewal": {"remaining_fraction": 1 / 3}}
+
+
+@app.post("/api/manage/renew")
+def api_manage_renew(payload: dict):
+    domain = payload.get("domain", "")
+    if not isinstance(domain, str):
+        raise HTTPException(status_code=400, detail="Ungültige Domain.")
+    return start_host_agent_job("renew", domain.lower())
+
+
+@app.get("/api/manage/jobs/{job_id}")
 def api_manage_job(job_id: str):
     if not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", job_id):
         raise HTTPException(status_code=400, detail="Ungültige Auftrags-ID.")

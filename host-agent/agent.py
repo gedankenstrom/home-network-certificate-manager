@@ -25,6 +25,7 @@ TLS_CERT_FILE = Path(os.environ.get("HOST_AGENT_TLS_CERT_FILE", ""))
 TLS_KEY_FILE = Path(os.environ.get("HOST_AGENT_TLS_KEY_FILE", ""))
 sys.path.insert(0, str(PROJECT_DIR / "backend"))
 from domain_policy import allowed_domain, configured_zones
+from renewal_status import renewal_status
 
 DOMAIN_ZONES = configured_zones()
 MAX_BODY_SIZE = 4096
@@ -83,8 +84,9 @@ def run_job(job_id, action, domain):
         job["started_at"] = utc_now()
     append_log(job_id, f"[{utc_now()}] Auftrag gestartet: {action} {domain}")
 
-    script = ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT
-    timeout = 600 if action == "issue" else 120
+    script = (ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT if action == "delete"
+              else PROJECT_DIR / "bin" / "renew-certificates.py")
+    timeout = 660 if action in ("issue", "renew") else 120
     if not script.is_file():
         append_log(job_id, "FEHLER: Verwaltungsskript fehlt.")
         with jobs_lock:
@@ -94,8 +96,10 @@ def run_job(job_id, action, domain):
     try:
         with operation_lock:
             append_log(job_id, "Warte auf exklusiven Verwaltungszugriff …")
+            command = ([sys.executable, str(script), "--worker", "--domain", domain]
+                       if action == "renew" else [str(script), domain])
             process = subprocess.Popen(
-                [str(script), domain],
+                command,
                 stdin=subprocess.PIPE if action == "delete" else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -165,6 +169,13 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/renewal/status":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401 if message == "Nicht autorisiert" else 500, {"error": message})
+                return
+            send_json(self, 200, renewal_status(valid_domain))
+            return
         match = re.fullmatch(r"/jobs/([A-Za-z0-9_-]{20,80})", parsed.path)
         if not match:
             send_json(self, 404, {"error": "Unbekannter Endpunkt"})
@@ -187,7 +198,7 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = self.path.lstrip("/")
-        if action not in ("issue", "delete"):
+        if action not in ("issue", "delete", "renew"):
             send_json(self, 404, {"error": "Unbekannter Endpunkt"})
             return
         ok, message = self.authorized()
@@ -218,8 +229,14 @@ class AgentHandler(BaseHTTPRequestHandler):
         if not valid_domain(domain):
             send_json(self, 400, {"error": "Nur einzelne Domains unter dem konfigurierten Suffix sind erlaubt"})
             return
-        script = ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT
-        if not script.is_file() or not script.stat().st_mode & 0o111:
+        if action == "renew":
+            exports = Path(os.environ.get("CERT_EXPORT_DIR", "/var/lib/cert-manager/certs"))
+            if not (exports / (domain + ".cer")).is_file():
+                send_json(self, 404, {"error": "Kein verwaltetes Zertifikat gefunden."})
+                return
+        script = (ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT if action == "delete"
+                  else PROJECT_DIR / "bin" / "renew-certificates.py")
+        if not script.is_file() or (action != "renew" and not script.stat().st_mode & 0o111):
             send_json(self, 500, {"error": "Verwaltungsskript fehlt oder ist nicht ausführbar"})
             return
 

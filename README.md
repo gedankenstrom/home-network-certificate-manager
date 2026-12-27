@@ -169,7 +169,7 @@ Weboberfläche wird im Konfigurationsdialog angeboten.
 Der Abschluss startet die Erneuerung des NPM-Zugriffsschlüssels, führt die Vorprüfung aus,
 aktiviert die systemd-Dienste und startet Compose. Nach erfolgreicher Prüfung
 zeigt das lokale interaktive Terminal die Dienstadressen, den
-Verwaltungsschlüssel, hinterlegte Anmeldedaten und interne API-Zugriffsschlüssel an.
+hinterlegte Anmeldedaten für NPM und Technitium an.
 Private TLS- und CA-Schlüssel werden nicht angezeigt.
 
 **Achtung:** Die Abschlussanzeige enthält Geheimnisse. Nicht in Chats,
@@ -396,20 +396,34 @@ Browseradressen stehen in `DASHBOARD_PUBLIC_URL`, `NPM_PUBLIC_URL` und
 `configure.py --show-links` an. Nur aus dem Browser erreichbare Adressen
 eintragen.
 
-## Sicherheit
+## Sicherheit und Dashboard-Anmeldung
 
-- **Weboberfläche nur über HTTPS verwalten.** Der Verwaltungsschlüssel wird im
-  HTTP-Header übertragen. Bei unverschlüsseltem Zugriff kann er mitgelesen
-  werden. Direkten HTTP-Zugriff per Firewall einschränken.
-- Der Schlüssel wird im Browser nur im Arbeitsspeicher gehalten. Die
-  Verwaltungsendpunkte `POST /api/manage/issue`, `POST /api/manage/delete` und
-  `GET /api/manage/jobs/{job_id}` verlangen `Authorization: Bearer <Token>`.
-- Es gibt einen gemeinsamen Verwaltungsschlüssel ohne Benutzerrollen,
-  individuelle Zuordnung oder Ratenbegrenzung. Den Schlüssel lang und zufällig
-  erzeugen und sicher weitergeben.
-- Lesende Endpunkte sind ohne Anmeldung erreichbar und zeigen unter anderem
-  Zertifikatsnamen, Laufzeiten und Dienststatus. Bei Bedarf den Zugriff über
-  NPM oder die Firewall beschränken.
+Die Weboberfläche verlangt ein lokales Benutzerkonto. Passwörter werden auf dem
+Debian-Host als gesalzene scrypt-Hashes gespeichert. Die Sitzung verwendet ein
+HttpOnly-Cookie mit SameSite=Strict, CSRF-Schutz und standardmäßig Secure.
+Sie endet spätestens nach acht Stunden oder nach 30 Minuten ohne Anfragen.
+Ein Neustart des Backends beendet bestehende Sitzungen.
+
+```bash
+sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py init
+sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py list
+sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py add NAME
+sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py passwd NAME
+sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py remove NAME
+```
+
+Passwörter werden interaktiv abgefragt und können nicht ausgelesen werden.
+Alle Konten haben Verwaltungsrechte. Änderungen am Passwort oder das Entfernen
+eines Kontos machen dessen bestehende Sitzungen ungültig. Das letzte Konto kann
+nicht entfernt werden. Bei einem Upgrade zuerst das Konto anlegen und danach
+den neuen Stack mit dem schreibgeschützten Verzeichnis `AUTH_DIR` starten.
+Der frühere Verwaltungsschlüssel wird vom Dashboard nicht mehr akzeptiert.
+
+**HTTPS ist für den Betrieb erforderlich.** `AUTH_COOKIE_SECURE=true` ist
+der Standard. Nur für eine lokale, per SSH getunnelte Testinstanz darf
+`AUTH_COOKIE_SECURE=false` gesetzt werden. Der interne Host-Agent-Token bleibt
+für die Dienstverbindung erforderlich.
+
 - Den Port des Host-Agenten 8765 per Firewall auf das Netz des Serverteils begrenzen. Die
   Verbindung verwendet TLS mit CA- und Hostnamenprüfung.
 - Zugriffsschlüssel, Passwörter und private Schlüssel nicht ins Repository übernehmen.

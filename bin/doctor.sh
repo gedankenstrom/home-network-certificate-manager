@@ -98,7 +98,7 @@ if [[ -r "$ENV_FILE" ]] && command -v docker >/dev/null 2>&1; then
     fi
   done
 
-  for key in HOST_AGENT_TOKEN_FILE MANAGEMENT_TOKEN_FILE; do
+  for key in HOST_AGENT_TOKEN_FILE; do
     path="$(read_value "$ENV_FILE" "$key" || true)"
     if [[ -z "$path" ]]; then
       fail "$key fehlt in .env"
@@ -107,6 +107,18 @@ if [[ -r "$ENV_FILE" ]] && command -v docker >/dev/null 2>&1; then
       check_secret_mode "$path"
     fi
   done
+  auth_dir="$(read_value "$ENV_FILE" AUTH_DIR || true)"
+  [[ -n "$auth_dir" ]] || auth_dir=/etc/cert-manager/auth
+  if check_file "$auth_dir/users.json" "Dashboard-Benutzerdatei"; then
+    check_secret_mode "$auth_dir/users.json"
+    if PYTHONPATH="$PROJECT_DIR/backend" python3 -c \
+      'import auth,sys; from pathlib import Path; sys.exit(0 if auth.load_users(Path(sys.argv[1])) else 1)' \
+      "$auth_dir/users.json" >/dev/null 2>&1; then
+      ok "Dashboard-Benutzerverwaltung gültig"
+    else
+      fail "Dashboard-Benutzerverwaltung ungültig"
+    fi
+  fi
 
   backend_agent_token="$(read_value "$ENV_FILE" HOST_AGENT_TOKEN_FILE || true)"
   host_agent_token="$(read_value "$HOST_ENV_FILE" HOST_AGENT_TOKEN_FILE || true)"

@@ -5,6 +5,8 @@ set -Eeuo pipefail
 [[ -t 0 && -t 1 ]] || { echo "Abschluss nur im interaktiven Terminal möglich." >&2; exit 1; }
 cd /opt/cert-manager
 
+python3 ./bin/manage-dashboard-users.py init
+
 # Prepare the ACME client and initial agent certificate before preflight.
 python3 ./bin/setup-runtime.py --prepare
 systemctl start npm-token-refresh.service
