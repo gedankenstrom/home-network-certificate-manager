@@ -118,6 +118,30 @@ Start heruntergeladen und danach mit ihrem ermittelten Digest referenziert.
 | NPM-Verwaltung | `127.0.0.1:81`, optional zusätzlich LAN-Adresse |
 | Technitium-Weboberfläche | `127.0.0.1:5380`, optional zusätzlich LAN-Adresse |
 
+#### Docker-Netzwerk und IP-Adressen
+
+Im Netz `ca-dns` müssen Step-CA und Technitium dauerhaft über ihre jeweiligen
+Adressen erreichbar sein. Sonst kann Docker beim Neustart eine für DNS oder
+die CA vorgesehene Adresse einem anderen Container zuweisen. Die ACME-Prüfung
+über DNS-01 kann dadurch fehlschlagen.
+
+Bei einer geführten Neuinstallation legt die Einrichtung feste Adressen für
+Step-CA und Technitium in der unteren Hälfte des Subnetzes fest. Docker vergibt
+dynamische Adressen aus der oberen Hälfte. Step-CA wird mit der festen
+Technitium-Adresse als DNS-Resolver konfiguriert.
+
+**Bestehende Installation:** Ein Update des Certificate-Manager-Stacks ändert
+das IPAM des vorhandenen Docker-Netzes und die Konfiguration der anderen
+Dienste nicht. Prüfe die festen Adressen von Step-CA und Technitium sowie den
+Resolver von Step-CA. Für das Backend kann in Portainer eine feste Adresse
+über `portainer/stack.github.static-ca.yaml` gesetzt werden. Eine freie Adresse
+allein schützt bei überlappenden dynamischen Bereichen noch nicht dauerhaft
+vor Konflikten. Eine Änderung des bestehenden Netzes mit allen angeschlossenen
+Diensten separat planen, da sie Unterbrechungen verursachen kann.
+
+Die [Portainer-Anleitung](docs/portainer-github.md#feste-adressen-im-docker-netz)
+erklärt die Prüfung der Netzbelegung und die optionale Backend-Konfiguration.
+
 Die Zone erhält A-Einträge für `ns.<zone>` und `step-ca.<zone>` auf die
 gewählte LAN-Adresse. Für den lokalen ACME-Zugriff ergänzt die Einrichtung einen
 markierten Eintrag in `/etc/hosts`. Die Clients müssen den Technitium-Server
