@@ -127,6 +127,34 @@ Docker-Hosts als Bind-Adresse eintragen. Sie lässt sich auf dem Host mit
 Den öffentlichen Link bei Bedarf passend in `DASHBOARD_PUBLIC_URL` setzen.
 Portkonflikte und Firewall-Regeln vor der Freigabe prüfen.
 
+### Feste Adressen im Docker-Netz
+
+Bei einer geführten Neuinstallation liegen die festen Adressen von
+Technitium und Step-CA in der unteren Hälfte des gewählten Subnetzes.
+Docker vergibt dynamische Adressen nur aus der oberen Hälfte. Dadurch
+kann ein neu gestartetes Backend keine für diese Dienste vorgesehene
+Adresse erhalten.
+
+Für einen bestehenden Git-Stack lässt sich die Backend-Adresse optional
+festlegen. Unter **Additional paths** zusätzlich
+`portainer/stack.github.static-ca.yaml` eintragen und
+`HNC_BACKEND_CA_IPV4` auf eine freie Adresse im vorhandenen `ca-dns`-Subnetz
+setzen. Die Adresse muss für das Backend vorgesehen sein. Vorher die
+Belegung und die IPAM-Konfiguration prüfen
+
+```bash
+sudo docker network inspect ca-dns --format '{{json .IPAM.Config}}'
+sudo docker network inspect ca-dns \
+  --format '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}'
+```
+
+Die Ergänzung reserviert keine Adressen für Technitium oder Step-CA.
+Diese festen Adressen müssen in deren eigener Compose-Konfiguration stehen.
+Ein vorhandenes externes Netz erhält durch ein Stack-Update keinen neuen
+IPAM-Bereich. Fehlt dort `IPRange`, muss die Umstellung des Netzes mit
+allen angeschlossenen Diensten separat geplant und getestet werden.
+Eine Änderung am Produktionsnetz kann eine Unterbrechung verursachen.
+
 ### Änderungen an einer bestehenden Installation
 
 In Portainer die Stack-Einstellungen bearbeiten und den Stack neu deployen.
