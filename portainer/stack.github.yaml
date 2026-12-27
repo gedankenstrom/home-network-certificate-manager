@@ -2,7 +2,7 @@
 # in Portainer before deployment. Host services and secrets must already exist.
 services:
   backend:
-    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.5.0-rc.1}
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.5.0}
     pull_policy: always
     restart: unless-stopped
     security_opt:
@@ -62,7 +62,7 @@ services:
       ca_dns: {}
 
   frontend:
-    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.5.0-rc.1}
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.5.0}
     pull_policy: always
     restart: unless-stopped
     security_opt:
