@@ -83,7 +83,7 @@ anpassen. Keine Token-Werte eintragen, nur die Dateipfade.
 
 | Variable | Bedeutung |
 |---|---|
-| `HNC_VERSION` | Veröffentlichter Image-Tag, zum Beispiel `v0.6.0-rc.1` |
+| `HNC_VERSION` | Veröffentlichter Image-Tag, zum Beispiel `v0.6.0` |
 | `CA_TLS_HOST` | DNS-Name im Step-CA-TLS-Zertifikat |
 | `DNS_TEST_NAME` | Vorhandener DNS-Name für die DNS-Prüfung |
 | `MANAGED_DOMAIN_SUFFIX` | Erste erlaubte Zone, zum Beispiel `home.arpa` |
