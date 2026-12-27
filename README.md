@@ -141,6 +141,9 @@ Diensten separat planen, da sie Unterbrechungen verursachen kann.
 
 Die [Portainer-Anleitung](docs/portainer-github.md#feste-adressen-im-docker-netz)
 erklärt die Prüfung der Netzbelegung und die optionale Backend-Konfiguration.
+Für bestehende Netze beschreibt die
+[Docker-Netzwerk-Migration](docs/docker-netzwerk-migration.md) die Vorbereitung,
+Umstellung, Prüfung und den Rückweg.
 
 Die Zone erhält A-Einträge für `ns.<zone>` und `step-ca.<zone>` auf die
 gewählte LAN-Adresse. Für den lokalen ACME-Zugriff ergänzt die Einrichtung einen
