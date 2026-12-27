@@ -25,7 +25,8 @@ services:
       HOST_AGENT_URL: ${HOST_AGENT_URL:-https://cert-manager-agent.example.internal:8765}
       HOST_AGENT_CA_FILE: /app/ca/${CA_ROOT_CERT_FILE:-root_ca.crt}
       HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
-      MANAGEMENT_TOKEN_FILE: /run/secrets/management-token
+      AUTH_USER_FILE: /run/hnc-auth/users.json
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
     extra_hosts:
       - "${HOST_AGENT_TLS_NAME:-cert-manager-agent.example.internal}:host-gateway"
     secrets:
@@ -36,6 +37,7 @@ services:
     volumes:
       - ${CERT_EXPORT_DIR:-./certs}:/app/certs:ro
       - ${CA_CERT_DIR:-./ca}:/app/ca:ro
+      - ${AUTH_DIR:-/etc/cert-manager/auth}:/run/hnc-auth:ro
     networks:
       npm: {}
       ca_dns: {}
@@ -58,8 +60,6 @@ services:
 secrets:
   host_agent_token:
     file: ${HOST_AGENT_TOKEN_FILE:?Set HOST_AGENT_TOKEN_FILE in .env}
-  management_token:
-    file: ${MANAGEMENT_TOKEN_FILE:?Set MANAGEMENT_TOKEN_FILE in .env}
 
 networks:
   npm:

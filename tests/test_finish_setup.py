@@ -16,13 +16,12 @@ class FinishSetupTests(unittest.TestCase):
             {"DASHBOARD_PUBLIC_URL": "https://manager.example.org"},
             {"NPM_IDENTITY": "test-user", "NPM_SECRET": "fake-password"},
             {"TECHNITIUM_USERNAME": "dns-user", "TECHNITIUM_PASSWORD": "fake-dns-password"},
-            "fake-management", {"Host-Agent": "fake-agent"},
         )
         for value in ("https://manager.example.org", "test-user", "fake-password",
-                      "dns-user", "fake-dns-password", "fake-management", "fake-agent"):
+                      "dns-user", "fake-dns-password", "Benutzerkonto"):
             self.assertIn(value, summary)
 
     def test_missing_credentials_are_reported(self):
-        summary = finish.render_summary({}, {"NPM_IDENTITY": "CHANGE_ME"}, {}, "", {})
+        summary = finish.render_summary({}, {"NPM_IDENTITY": "CHANGE_ME"}, {})
         self.assertIn("Zugangsdaten nicht hinterlegt", summary)
         self.assertNotIn("CHANGE_ME", summary)

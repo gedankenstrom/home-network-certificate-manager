@@ -45,12 +45,12 @@ def check_installation():
         raise RuntimeError("Doctor meldet Fehler. Zugangsdaten werden noch nicht angezeigt.")
 
 
-def render_summary(env, npm, dns, management, internal):
+def render_summary(env, npm, dns):
     lines = ["", "Installation erfolgreich", "", "Dienstlinks"]
     for name, key in LINKS:
         url = env.get(key, "")
         lines.append(f"  {name}: {url if valid_public_url(url) else 'nicht konfiguriert'}")
-    lines += ["", "Zugänge", "  Certificate Manager – Verwaltungsschlüssel: " + (management or "nicht vorhanden")]
+    lines += ["", "Zugänge", "  Certificate Manager – Anmeldung mit dem eingerichteten Benutzerkonto."]
     for name, identity, secret in (
         ("Nginx Proxy Manager", npm.get("NPM_IDENTITY"), npm.get("NPM_SECRET")),
         ("Technitium DNS", dns.get("TECHNITIUM_USERNAME"), dns.get("TECHNITIUM_PASSWORD")),
@@ -59,9 +59,6 @@ def render_summary(env, npm, dns, management, internal):
             lines.extend([f"  {name}", f"    Benutzer: {identity}", f"    Passwort: {secret}"])
         else:
             lines.append(f"  {name}: Zugangsdaten nicht hinterlegt")
-    lines += ["", "Interne API-Schlüssel"]
-    for name, token in internal.items():
-        lines.append(f"  {name}: {token or 'nicht vorhanden'}")
     lines += ["", "Diese Ausgabe enthält vertrauliche Daten. Terminalausgabe sicher behandeln.", ""]
     return "\n".join(lines)
 
@@ -81,17 +78,8 @@ def main():
         npm_env = read_values(NPM_ENV)
         npm = read_values(Path(npm_env.get("NPM_CREDENTIALS_FILE", "/etc/cert-manager/npm-credentials")))
         dns = read_values(DNS_CREDENTIALS)
-        def read_token(path):
-            file = Path(path.strip().strip('"').strip("'"))
-            return file.read_text().strip() if file.is_file() else ""
-        management = read_token(env.get("MANAGEMENT_TOKEN_FILE", "/etc/cert-manager/management-token"))
-        internal = {
-            "Host-Agent": read_token(env.get("HOST_AGENT_TOKEN_FILE", "/etc/cert-manager/host-agent-token")),
-            "NPM API-Token (wird regelmäßig erneuert)": read_token(
-                npm_env.get("NPM_TOKEN_FILE", "/var/lib/cert-manager/npm-deploy/token")),
-        }
         with open("/dev/tty", "w") as terminal:
-            terminal.write(render_summary(env, npm, dns, management, internal))
+            terminal.write(render_summary(env, npm, dns))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from error
 

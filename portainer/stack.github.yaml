@@ -29,7 +29,8 @@ services:
       HOST_AGENT_URL: ${HOST_AGENT_URL:?Set HOST_AGENT_URL}
       HOST_AGENT_CA_FILE: /app/ca/${CA_ROOT_CERT_FILE:-root_ca.crt}
       HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
-      MANAGEMENT_TOKEN_FILE: /run/secrets/management-token
+      AUTH_USER_FILE: /run/hnc-auth/users.json
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
     extra_hosts:
       - "${HOST_AGENT_TLS_NAME:?Set HOST_AGENT_TLS_NAME}:host-gateway"
     volumes:
@@ -52,8 +53,8 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: ${MANAGEMENT_TOKEN_FILE:-/etc/cert-manager/management-token}
-        target: /run/secrets/management-token
+        source: ${AUTH_DIR:-/etc/cert-manager/auth}
+        target: /run/hnc-auth
         read_only: true
         bind:
           create_host_path: false

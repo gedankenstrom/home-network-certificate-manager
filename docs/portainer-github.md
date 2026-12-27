@@ -29,49 +29,33 @@ NPM-/DNS-/CA-Dienste müssen erreichbar sein. Bei einer bestehenden Installation
 die vorhandene Konfiguration beibehalten. Der Git-Stack legt diese Dienste und
 Geheimnisse nicht an.
 
-## Zugangsdaten nach der Installation
+## Anmeldung und Zugangsdaten
 
-Portainer verwaltet den Stack und seine Variablen. Die Anmeldungen für die
-Weboberflächen und der Verwaltungsschlüssel des Certificate Managers werden
-bei der Debian-Einrichtung verwaltet. Sie gehören nicht in die Git-Variablen.
+Vor dem Deployment auf dem Debian-Host ein Dashboard-Konto einrichten
 
-Bei der geführten **Neuinstallation** erzeugt das Setup die Zugangsdaten für
-Nginx Proxy Manager und Technitium. Nach erfolgreichem Abschluss zeigt
-`sudo /opt/cert-manager/bin/install-debian.sh --finish` die hinterlegten
-Zugänge und den Verwaltungsschlüssel im privaten Terminal an. Bei einer
-Installation mit ausschließlich über Portainer gestarteten Containern kann
-die Abschlussprüfung den lokalen Compose-Stack vermissen. In diesem Fall
-lassen sich die benötigten Werte einzeln auf dem Host lesen.
+```bash
+sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py init
+```
 
-**Achtung:** Die folgenden Befehle zeigen Geheimnisse an. Nur im privaten
-Terminal ausführen. Die Ausgabe nicht in Chats, Screenshots, Tickets oder
-Protokolle kopieren.
+Der Stack bindet `AUTH_DIR` (standardmäßig `/etc/cert-manager/auth`)
+schreibgeschützt ein. Die Anmeldung erfolgt über Benutzername und Passwort.
+Weitere Konten und Passwortänderungen verwaltet das Skript mit `add NAME`
+beziehungsweise `passwd NAME`. Den alten Verwaltungsschlüssel braucht das
+Dashboard nicht mehr. Die internen Host-Agent- und NPM-Token bleiben getrennt.
 
-| Zugang | Befehl auf dem Debian-Host |
-|---|---|
-| Certificate Manager, Verwaltungsschlüssel | `sudo cat /etc/cert-manager/management-token` |
-| Nginx Proxy Manager, hinterlegte Anmeldung | `sudo cat /etc/cert-manager/npm-credentials` |
-| Technitium, hinterlegte Anmeldung | `sudo cat /etc/cert-manager/technitium-credentials` |
+Die hinterlegten Anmeldungen für die anderen Weboberflächen lassen sich im
+privaten Terminal auf dem Host lesen
 
-Beim Certificate Manager den Verwaltungsschlüssel im Dialog der
-Zertifikatsverwaltung eingeben. Der Host-Agent-Token und der automatisch
-erneuerte NPM-API-Token sind interne Schlüssel. Für die Anmeldung im
-Dashboard werden sie nicht benötigt.
+```bash
+sudo cat /etc/cert-manager/npm-credentials
+sudo cat /etc/cert-manager/technitium-credentials
+```
 
-Bei **vorhandenen Diensten** enthält die Datei nur die beim Setup hinterlegte
-Anmeldung, sofern diese gespeichert wurde. Ein API-Token lässt sich nicht in
-ein Passwort umwandeln. Fehlt das Passwort oder wurde es geändert, den
-jeweiligen Dienst mit dessen vorgesehenem Verfahren zurücksetzen und die
-hinterlegten Zugangsdaten anschließend aktualisieren. Keine neue
-Technitium- oder NPM-Installation über vorhandene Daten legen.
+Die Ausgabe enthält Passwörter. Nicht in Chats oder Protokolle kopieren.
+Bei bestehenden Diensten ist nur die beim Setup hinterlegte Anmeldung verfügbar.
 
-Die Webadressen hängen von den veröffentlichten Ports ab. Bei einer vom
-Setup freigegebenen LAN-Adresse sind NPM und Technitium üblicherweise unter
-`http://<LAN-IP>:81/` und `http://<LAN-IP>:5380/` erreichbar. Der optionale
-Dashboard-Port steht in den Stack-Variablen. Ohne LAN-Freigabe die vorhandene
-Dienstkonfiguration oder einen sicheren SSH-Tunnel verwenden. HTTP im LAN
-überträgt Anmeldedaten ohne TLS. Die Adminoberflächen nur in einem
-vertrauenswürdigen Netz erreichbar machen.
+**HTTPS ist erforderlich.** `AUTH_COOKIE_SECURE=true` bleibt für Produktion
+aktiv. `false` ist nur für eine lokale, per SSH getunnelte Testinstanz vorgesehen.
 
 ## Git-Stack anlegen
 
@@ -106,7 +90,7 @@ anpassen. Keine Token-Werte eintragen, nur die Dateipfade.
 | `NPM_HOST`, `NPM_PORT` | NPM-Dienstname und interner Port |
 | `DNS_HOST`, `DNS_PORT`, `DNS_WEB_PORT` | Technitium-Dienstname und interne Ports |
 | `CERT_EXPORT_DIR`, `CA_CERT_DIR` | Hostverzeichnisse für Zertifikate und öffentliche CA-Dateien |
-| `HOST_AGENT_TOKEN_FILE`, `MANAGEMENT_TOKEN_FILE` | Hostpfade zu den geschützten Token-Dateien |
+| `HOST_AGENT_TOKEN_FILE`, `AUTH_DIR` | Hostpfade zum internen Agent-Token und zum Benutzerverzeichnis |
 | `NGINX_CONFIG_FILE` | Hostpfad zur nginx-Konfiguration des Frontends |
 | `DASHBOARD_PUBLIC_URL`, `NPM_PUBLIC_URL`, `TECHNITIUM_PUBLIC_URL` | Optionale Browser-Adressen für die Oberfläche |
 
