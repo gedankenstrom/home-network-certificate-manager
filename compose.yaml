@@ -32,8 +32,6 @@ services:
     secrets:
       - source: host_agent_token
         target: host-agent-token
-      - source: management_token
-        target: management-token
     volumes:
       - ${CERT_EXPORT_DIR:-./certs}:/app/certs:ro
       - ${CA_CERT_DIR:-./ca}:/app/ca:ro
