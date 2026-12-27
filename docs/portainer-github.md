@@ -154,6 +154,8 @@ Ein vorhandenes externes Netz erhält durch ein Stack-Update keinen neuen
 IPAM-Bereich. Fehlt dort `IPRange`, muss die Umstellung des Netzes mit
 allen angeschlossenen Diensten separat geplant und getestet werden.
 Eine Änderung am Produktionsnetz kann eine Unterbrechung verursachen.
+Die [Docker-Netzwerk-Migration](docker-netzwerk-migration.md) beschreibt die
+Vorbereitung, den kontrollierten Wechsel und den Rückweg.
 
 ### Änderungen an einer bestehenden Installation
 
