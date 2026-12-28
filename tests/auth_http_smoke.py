@@ -36,16 +36,27 @@ def main():
                                        serialization.NoEncryption())
         ca_file = Path(tmp) / "root_ca.crt"
         ca_file.write_bytes(public_pem + private_pem)
+        intermediate_key = ec.generate_private_key(ec.SECP256R1())
+        intermediate_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test Intermediate CA")])
+        intermediate = (x509.CertificateBuilder().subject_name(intermediate_name).issuer_name(name)
+                        .public_key(intermediate_key.public_key()).serial_number(x509.random_serial_number())
+                        .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=1))
+                        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+                        .sign(key, hashes.SHA256()))
+        intermediate_pem = intermediate.public_bytes(serialization.Encoding.PEM)
+        intermediate_file = Path(tmp) / "intermediate_ca.crt"
+        intermediate_file.write_bytes(intermediate_pem + intermediate_key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         env = dict(os.environ, AUTH_USER_FILE=str(store), AUTH_COOKIE_SECURE="false",
-                   CA_DIR=tmp, CA_ROOT_CERT_FILE="root_ca.crt")
+                   CA_DIR=tmp, CA_ROOT_CERT_FILE="root_ca.crt", CA_INTERMEDIATE_CERT_FILE="intermediate_ca.crt")
         process = subprocess.Popen(["python", "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
                                     "--port", "18001"], env=env,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         jar = http.cookiejar.CookieJar()
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        def download():
+        def download(kind="root"):
             try:
-                with client.open("http://127.0.0.1:18001/api/ca/root-certificate", timeout=5) as response:
+                with client.open(f"http://127.0.0.1:18001/api/ca/{kind}-certificate", timeout=5) as response:
                     return response.status, response.read(), response.headers
             except urllib.error.HTTPError as error:
                 return error.code, b"", error.headers
@@ -75,6 +86,7 @@ def main():
                 raise RuntimeError("Backend nicht gestartet")
             assert request("/api/settings")[0] == 401
             assert download()[0] == 401
+            assert download("intermediate")[0] == 401
             assert request("/api/auth/login", {"username": "smoke", "password": "wrong"})[0] == 401
             code, session, headers = request("/api/auth/login", {"username": "smoke", "password": password})
             assert code == 200 and "HttpOnly" in headers["Set-Cookie"] and "SameSite=strict" in headers["Set-Cookie"]
@@ -82,6 +94,13 @@ def main():
             code, body, headers = download()
             assert code == 200 and body == public_pem and b"PRIVATE KEY" not in body
             assert "attachment" in headers["Content-Disposition"]
+            code, body, headers = download("intermediate")
+            assert code == 200 and body == intermediate_pem and b"PRIVATE KEY" not in body
+            assert 'filename="intermediate_ca.crt"' in headers["Content-Disposition"]
+            intermediate_file.write_bytes(public_pem)
+            assert download("intermediate")[0] == 503
+            intermediate_file.write_bytes(private_pem)
+            assert download("intermediate")[0] == 503
             ca_file.write_bytes(private_pem)
             assert download()[0] == 503
             ca_file.write_bytes(public_pem)

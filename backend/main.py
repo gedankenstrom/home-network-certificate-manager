@@ -347,23 +347,38 @@ def api_ca():
     return read_ca_status()
 
 
-@app.get("/api/ca/root-certificate")
-def api_root_certificate():
+def ca_certificate_download(intermediate=False):
     try:
-        certificate = x509.load_pem_x509_certificate(CA_ROOT_CERT.read_bytes())
-        constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
-        if not constraints.ca:
-            raise ValueError("Kein CA-Zertifikat")
-        certificate.verify_directly_issued_by(certificate)
+        root = x509.load_pem_x509_certificate(CA_ROOT_CERT.read_bytes())
+        certificate = (x509.load_pem_x509_certificate(CA_INTERMEDIATE_CERT.read_bytes())
+                       if intermediate else root)
+        for ca in (root, certificate):
+            if not ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
+                raise ValueError("Kein CA-Zertifikat")
+        if intermediate and certificate == root:
+            raise ValueError("Intermediate und Root CA sind identisch")
+        root.verify_directly_issued_by(root)
+        certificate.verify_directly_issued_by(root)
         public_certificate = certificate.public_bytes(Encoding.PEM)
     except (OSError, ValueError, TypeError, x509.ExtensionNotFound, InvalidSignature, UnsupportedAlgorithm):
-        raise HTTPException(status_code=503, detail="Root-CA-Zertifikat nicht verfügbar.") from None
+        raise HTTPException(status_code=503, detail="CA-Zertifikat nicht verfügbar.") from None
+    filename = "intermediate_ca.crt" if intermediate else "root_ca.crt"
     return Response(
         content=public_certificate,
         media_type="application/x-pem-file",
-        headers={"Content-Disposition": 'attachment; filename="root_ca.crt"',
+        headers={"Content-Disposition": f'attachment; filename="{filename}"',
                  "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/ca/root-certificate")
+def api_root_certificate():
+    return ca_certificate_download()
+
+
+@app.get("/api/ca/intermediate-certificate")
+def api_intermediate_certificate():
+    return ca_certificate_download(intermediate=True)
 
 
 @app.get("/api/infrastructure")
