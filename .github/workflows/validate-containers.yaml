@@ -37,6 +37,7 @@ jobs:
           set -euo pipefail
           docker build -t hnc-test-backend ./backend
           docker build -t hnc-test-frontend ./frontend
+          docker run --rm -i hnc-test-backend python - < tests/auth_http_smoke.py
           cleanup() {
             docker rm -f hnc-test-frontend hnc-test-backend >/dev/null 2>&1 || true
             docker network rm hnc-test >/dev/null 2>&1 || true

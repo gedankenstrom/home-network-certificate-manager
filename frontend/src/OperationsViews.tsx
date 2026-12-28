@@ -1,7 +1,7 @@
 import { apiFetch } from "./api";
 import { JobProgress, type ProgressJob } from "./JobProgress";
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Clock, RefreshCw, ShieldCheck, Shield, KeyRound } from "lucide-react";
+import { Activity, Clock, Copy, Download, RefreshCw, ShieldCheck, Shield, KeyRound } from "lucide-react";
 import type { CaResponse } from "./App";
 
 type Directory = { reachable: boolean; http_status?: number; response_time_ms?: number;
@@ -21,6 +21,16 @@ function dateTime(value?: string) {
 export function CaView({ data, error, refresh }: {
   data: CaResponse | null; error: string | null; refresh: () => void;
 }) {
+  const [copyMessage, setCopyMessage] = useState("");
+  async function copyRootFingerprint() {
+    if (!data?.root_ca.sha256_fingerprint) return;
+    try {
+      await navigator.clipboard.writeText(data.root_ca.sha256_fingerprint);
+      setCopyMessage("Fingerabdruck kopiert.");
+    } catch {
+      setCopyMessage("Kopieren nicht möglich. Bitte den Fingerabdruck markieren und kopieren.");
+    }
+  }
   return <div className="operations-view">
     <div className="section-heading"><h2>Certificate Authority</h2>
       <button className="secondary-button" onClick={refresh}><RefreshCw size={15} /> Aktualisieren</button>
@@ -40,7 +50,7 @@ export function CaView({ data, error, refresh }: {
         <small>Letzte Prüfung · {dateTime(data.checked_at)}</small>
       </section>
       <div className="operations-grid">
-        {[data.root_ca, data.intermediate_ca].map(cert => <section className="panel compact-panel" key={cert.name}>
+        {[data.root_ca, data.intermediate_ca].map((cert, index) => <section className="panel compact-panel" key={cert.name}>
           <div className="panel-title"><ShieldCheck /> {cert.name}</div>
           <div className="infra-row"><span>Status</span><b className={cert.status === "valid" ? "ok" : "warning"}>{cert.status === "valid" ? "Gültig" : cert.status}</b></div>
           <dl className="detail-list">
@@ -52,6 +62,18 @@ export function CaView({ data, error, refresh }: {
             <dt>SHA-256-Fingerabdruck</dt><dd><code>{cert.sha256_fingerprint ?? "—"}</code></dd>
             <dt>Signaturalgorithmus (OID)</dt><dd><code>{cert.signature_algorithm ?? "—"}</code></dd>
           </dl>
+          {index === 0 && cert.sha256_fingerprint && <>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
+              <a className="secondary-button" href="/api/ca/root-certificate" download="root_ca.crt">
+                <Download size={15} /> Root CA herunterladen
+              </a>
+              <button type="button" className="secondary-button" onClick={() => void copyRootFingerprint()}>
+                <Copy size={15} /> Fingerabdruck kopieren
+              </button>
+            </div>
+            <small>Vor dem Vertrauen den SHA-256-Fingerabdruck auf dem Gerät prüfen.</small>
+            <span role="status">{copyMessage}</span>
+          </>}
         </section>)}
       </div>
       <p className="view-note"><Shield size={16} /> Die Ansicht zeigt öffentliche CA-Daten. Änderungen an der CA erfolgen direkt in Step-CA.</p>
