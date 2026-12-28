@@ -13,12 +13,14 @@ import re
 import json
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.hazmat.primitives import hashes
 from cryptography.x509.oid import NameOID
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 import auth
 
@@ -343,6 +345,25 @@ def api_certificates():
 @app.get("/api/ca")
 def api_ca():
     return read_ca_status()
+
+
+@app.get("/api/ca/root-certificate")
+def api_root_certificate():
+    try:
+        certificate = x509.load_pem_x509_certificate(CA_ROOT_CERT.read_bytes())
+        constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
+        if not constraints.ca:
+            raise ValueError("Kein CA-Zertifikat")
+        certificate.verify_directly_issued_by(certificate)
+        public_certificate = certificate.public_bytes(Encoding.PEM)
+    except (OSError, ValueError, TypeError, x509.ExtensionNotFound, InvalidSignature, UnsupportedAlgorithm):
+        raise HTTPException(status_code=503, detail="Root-CA-Zertifikat nicht verfügbar.") from None
+    return Response(
+        content=public_certificate,
+        media_type="application/x-pem-file",
+        headers={"Content-Disposition": 'attachment; filename="root_ca.crt"',
+                 "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/infrastructure")
