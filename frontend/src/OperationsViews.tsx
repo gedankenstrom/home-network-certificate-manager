@@ -21,14 +21,13 @@ function dateTime(value?: string) {
 export function CaView({ data, error, refresh }: {
   data: CaResponse | null; error: string | null; refresh: () => void;
 }) {
-  const [copyMessage, setCopyMessage] = useState("");
-  async function copyRootFingerprint() {
-    if (!data?.root_ca.sha256_fingerprint) return;
+  const [copyMessage, setCopyMessage] = useState<{ index: number; text: string } | null>(null);
+  async function copyFingerprint(index: number, fingerprint: string) {
     try {
-      await navigator.clipboard.writeText(data.root_ca.sha256_fingerprint);
-      setCopyMessage("Fingerabdruck kopiert.");
+      await navigator.clipboard.writeText(fingerprint);
+      setCopyMessage({ index, text: "Fingerabdruck kopiert." });
     } catch {
-      setCopyMessage("Kopieren nicht möglich. Bitte den Fingerabdruck markieren und kopieren.");
+      setCopyMessage({ index, text: "Kopieren nicht möglich. Bitte den Fingerabdruck markieren und kopieren." });
     }
   }
   return <div className="operations-view">
@@ -62,17 +61,22 @@ export function CaView({ data, error, refresh }: {
             <dt>SHA-256-Fingerabdruck</dt><dd><code>{cert.sha256_fingerprint ?? "—"}</code></dd>
             <dt>Signaturalgorithmus (OID)</dt><dd><code>{cert.signature_algorithm ?? "—"}</code></dd>
           </dl>
-          {index === 0 && cert.sha256_fingerprint && <>
+          {cert.sha256_fingerprint && <>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
-              <a className="secondary-button" href="/api/ca/root-certificate" download="root_ca.crt">
-                <Download size={15} /> Root CA herunterladen
+              <a className="secondary-button"
+                href={index === 0 ? "/api/ca/root-certificate" : "/api/ca/intermediate-certificate"}
+                download={index === 0 ? "root_ca.crt" : "intermediate_ca.crt"}>
+                <Download size={15} /> {index === 0 ? "Root CA" : "Intermediate CA"} herunterladen
               </a>
-              <button type="button" className="secondary-button" onClick={() => void copyRootFingerprint()}>
+              <button type="button" className="secondary-button"
+                onClick={() => void copyFingerprint(index, cert.sha256_fingerprint!)}>
                 <Copy size={15} /> Fingerabdruck kopieren
               </button>
             </div>
-            <small>Vor dem Vertrauen den SHA-256-Fingerabdruck auf dem Gerät prüfen.</small>
-            <span role="status">{copyMessage}</span>
+            <small>{index === 0
+              ? "Vor dem Vertrauen den SHA-256-Fingerabdruck auf dem Gerät prüfen."
+              : "Zwischenzertifikat für die Zertifikatskette oder die Fehlersuche."}</small>
+            <span role="status">{copyMessage?.index === index ? copyMessage.text : ""}</span>
           </>}
         </section>)}
       </div>
