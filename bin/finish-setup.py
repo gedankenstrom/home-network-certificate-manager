@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the installation and display operator credentials on the local TTY."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -45,12 +46,19 @@ def check_installation():
         raise RuntimeError("Doctor meldet Fehler. Zugangsdaten werden noch nicht angezeigt.")
 
 
-def render_summary(env, npm, dns):
+def render_summary(env, npm, dns, users=()):
     lines = ["", "Installation erfolgreich", "", "Dienstlinks"]
     for name, key in LINKS:
         url = env.get(key, "")
+        if key == "DASHBOARD_PUBLIC_URL" and env.get("DASHBOARD_HTTP_BOOTSTRAP") == "true":
+            url = "http://" + env["SERVICE_BIND_IP"] + ":" + env.get("DASHBOARD_PORT", "8080") + "/"
         lines.append(f"  {name}: {url if valid_public_url(url) else 'nicht konfiguriert'}")
-    lines += ["", "Zugänge", "  Certificate Manager – Anmeldung mit dem eingerichteten Benutzerkonto."]
+    if env.get("DASHBOARD_HTTP_BOOTSTRAP") == "true":
+        lines.append("  HTTPS später unter Einstellungen einrichten.")
+    lines += ["", "Zugänge", "  Certificate Manager – Anmeldung mit dem im Setup angelegten Benutzerkonto.",
+              "  Das Dashboard-Konto ist unabhängig von NPM und Technitium."]
+    if users:
+        lines.append("  Dashboard-Benutzer: " + ", ".join(sorted(users)))
     for name, identity, secret in (
         ("Nginx Proxy Manager", npm.get("NPM_IDENTITY"), npm.get("NPM_SECRET")),
         ("Technitium DNS", dns.get("TECHNITIUM_USERNAME"), dns.get("TECHNITIUM_PASSWORD")),
@@ -78,8 +86,9 @@ def main():
         npm_env = read_values(NPM_ENV)
         npm = read_values(Path(npm_env.get("NPM_CREDENTIALS_FILE", "/etc/cert-manager/npm-credentials")))
         dns = read_values(DNS_CREDENTIALS)
+        users = json.loads(Path("/etc/cert-manager/auth/users.json").read_text())["users"]
         with open("/dev/tty", "w") as terminal:
-            terminal.write(render_summary(env, npm, dns))
+            terminal.write(render_summary(env, npm, dns, users))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from error
 

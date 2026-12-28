@@ -147,7 +147,10 @@ def configure(runtime_setup=False):
             break
         print("Bitte einen gültigen vollständigen DNS-Namen eingeben.")
     lan = {}
-    if input("LAN-IPv4 automatisch ermitteln und Dashboard freigeben? [j/N]: ").strip().lower() in ("j", "ja"):
+    if runtime_setup:
+        # The guided setup configures the HTTPS proxy after service discovery.
+        links = {key: values.get(key, "") for _, key in LINKS}
+    elif input("LAN-IPv4 automatisch ermitteln und Dashboard freigeben? [j/N]: ").strip().lower() in ("j", "ja"):
         address = values.get("HNC_MANAGED_LAN_IP") or detect_ipv4()
         print(f"LAN-IPv4: {address}")
         def port_input(label, key, default):

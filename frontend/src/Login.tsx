@@ -22,6 +22,10 @@ export function AuthGate({ children }: {
     void fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
       .then(async response => {
         if (response.ok && active) accept(await response.json() as AuthSession);
+        else if (response.status === 403 && active) {
+          const result = await response.json() as { https_url?: string };
+          if (result.https_url?.startsWith("https://")) window.location.replace(result.https_url);
+        }
       }).catch(() => { /* The login form can retry. */ })
       .finally(() => { if (active) setLoading(false); });
     const expire = () => { setCsrfToken(""); setSession(null); setError("Sitzung abgelaufen. Bitte erneut anmelden."); };
@@ -61,7 +65,7 @@ export function AuthGate({ children }: {
       <h1>Certificate Manager</h1>
       <p>Mit deinem Benutzerkonto anmelden.</p>
       {loading ? <p>Anmeldung wird geprüft …</p> : <form onSubmit={event => { event.preventDefault(); void login(); }}>
-        <label>Benutzername<input value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" required maxLength={64} /></label>
+        <label>Benutzername<input value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" placeholder="z. B. admin" required maxLength={64} /></label>
         <label>Passwort<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required maxLength={1024} /></label>
         {error && <p role="alert" className="error">{error}</p>}
         <button className="primary-button" disabled={busy || !username.trim() || !password} type="submit">

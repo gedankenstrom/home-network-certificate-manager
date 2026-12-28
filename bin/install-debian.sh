@@ -25,6 +25,7 @@ if [[ "${1:-}" == "--setup" ]]; then
   python3 "$INSTALL_DIR/bin/provision-services.py" --choose
   python3 "$INSTALL_DIR/bin/configure.py" --runtime-setup
   python3 "$INSTALL_DIR/bin/setup-runtime.py" --configure
+  python3 "$INSTALL_DIR/bin/setup-dashboard-proxy.py" --configure
   exec "$INSTALL_DIR/bin/complete-setup.sh"
 fi
 
@@ -39,12 +40,20 @@ fi
 . /etc/os-release
 [[ "${ID:-}" == "debian" ]] || fail "Unterstützt wird Debian. Erkannt: ${PRETTY_NAME:-unbekannt}"
 
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+  [[ -t 0 && -t 1 ]] || fail "Docker und Compose fehlen. Starte die Installation im Terminal."
+  for command_name in curl dpkg-query apt-get systemctl; do
+    command -v "$command_name" >/dev/null 2>&1 || fail "$command_name fehlt."
+  done
+  bash "$PROJECT_DIR/bin/install-docker-debian.sh" || fail "Docker-Installation abgebrochen."
+fi
 for command_name in python3 curl jq openssl docker systemctl flock runuser git tar ip; do
   command -v "$command_name" >/dev/null 2>&1 \
     || fail "$command_name fehlt. Installiere die Debian-Voraussetzungen und starte den Installer erneut."
 done
 docker compose version >/dev/null 2>&1 \
   || fail "Das Docker-Compose-Plugin fehlt."
+docker info >/dev/null 2>&1 || fail "Docker-Dienst ist nicht erreichbar. Prüfe systemctl status docker."
 
 if ! getent group "$SERVICE_GROUP" >/dev/null; then
   groupadd --system "$SERVICE_GROUP"
@@ -84,6 +93,7 @@ install -d -o root -g "$SERVICE_GROUP" -m 0750 /etc/cert-manager/auth
 install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 \
   /var/lib/cert-manager/acme \
   /var/lib/cert-manager/certs \
+  /var/lib/cert-manager/dashboard \
   /var/lib/cert-manager/npm-deploy
 
 install_if_missing() {
@@ -163,6 +173,11 @@ for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-
   destination="/etc/systemd/system/$unit"
   install_if_missing "$source" "$destination" root root 0644
 done
+install -d -m 0755 /etc/systemd/system/cert-manager-host-agent.service.d
+cat > /etc/systemd/system/cert-manager-host-agent.service.d/dashboard-state.conf <<'EOF'
+[Service]
+ReadWritePaths=/var/lib/cert-manager/dashboard
+EOF
 systemctl daemon-reload
 
 printf '\nGrundinstallation abgeschlossen. Dienste wurden noch nicht gestartet.\n'

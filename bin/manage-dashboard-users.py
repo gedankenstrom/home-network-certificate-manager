@@ -67,9 +67,9 @@ def main():
         if args.action == "init" and users:
             print("Benutzerverwaltung bereits eingerichtet.")
             return
-        username = args.username or (input("Benutzername [admin]: ").strip() or "admin" if args.action == "init" else "")
+        username = args.username or (input("Dashboard-Benutzername [admin]: ").strip() or "admin" if args.action == "init" else "")
         if not USERNAME.fullmatch(username):
-            raise ValueError("Ungültiger Benutzername.")
+            raise ValueError("Benutzername muss mit einem Buchstaben oder einer Ziffer beginnen und darf nur Buchstaben, Ziffern, Punkt, Unterstrich und Bindestrich enthalten.")
         if args.action in ("init", "add"):
             if username in users:
                 raise ValueError("Benutzer existiert bereits.")

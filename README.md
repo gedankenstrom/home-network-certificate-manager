@@ -15,8 +15,7 @@ die DNS-01-Prüfung und stellt sie in Nginx Proxy Manager (NPM) bereit.
 
 ## Voraussetzungen
 
-- Debian mit systemd, Docker Engine und Docker Compose als Plugin. Die
-  geführte Installation wurde mit Debian 13 eingesetzt.
+- Debian mit systemd. Die geführte Installation wurde mit Debian 13 eingesetzt.
 - Administrationsrechte auf dem Docker-Host und Internetzugang für Git,
   Container-Images und die Installation von `acme.sh`.
 - Smallstep CA mit ACME-Provisioner, Technitium DNS und Nginx Proxy Manager.
@@ -25,15 +24,15 @@ die DNS-01-Prüfung und stellt sie in Nginx Proxy Manager (NPM) bereit.
 - Erreichbare DNS-Zonen mit Schreibzugriff über die Technitium-API. Die CA
   muss die DNS-01-TXT-Einträge auflösen können.
 
-Docker und Compose lassen sich nach der [Docker-Anleitung für Debian](https://docs.docker.com/engine/install/debian/)
-installieren. Die folgenden Befehle setzen `sudo` voraus. Als root kann
-`sudo` entfallen.
+Die folgenden Befehle setzen `sudo` voraus. Als root kann `sudo` entfallen.
+Der Installer bietet bei fehlendem Docker oder Compose die Installation aus
+dem [Docker-Repository](https://docs.docker.com/engine/install/debian/) an.
+Vorhandene Docker-Pakete werden nicht automatisch entfernt.
 
 ```bash
 sudo apt update
 sudo apt install -y ca-certificates curl git python3 bash jq openssl \
   iproute2 util-linux tar passwd
-sudo docker compose version
 ```
 
 ## Installation auf Debian
@@ -41,13 +40,16 @@ sudo docker compose version
 ### 1. Projekt installieren
 
 ```bash
-git clone --branch v0.6.2 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
 
 Der Installer legt die Programmdateien unter `/opt/cert-manager` ab und
 richtet den Dienstbenutzer, Konfigurationsvorlagen und systemd-Units ein.
+Fehlendes Docker wird nach Bestätigung installiert und gestartet. Bei
+konkurrierenden Docker-Paketen bricht die Installation ab, damit bestehende
+Dienste nicht unbeabsichtigt verändert werden.
 Bei einer neuen Installation bietet er das geführte Setup an. Falls es noch
 nicht gestartet wurde
 
@@ -79,16 +81,50 @@ Das Setup fragt nach den erlaubten DNS-Zonen, etwa `home.arpa` oder
 CA-Fingerabdrücke vor der Übernahme über einen vertrauenswürdigen Weg prüfen.
 Bei Bedarf wird `acme.sh` aus einem festgelegten Git-Commit installiert.
 Anschließend ein Dashboard-Konto mit einem Passwort ab 12 Zeichen anlegen.
+Der Benutzername, etwa `admin`, darf Buchstaben, Ziffern, Punkt,
+Unterstrich und Bindestrich enthalten. Er ist unabhängig von den
+Anmeldungen bei NPM und Technitium.
 
+Das Setup fragt, ob die Erstanmeldung über HTTP erfolgen soll. HTTP überträgt
+Passwort und Sitzung unverschlüsselt. Diese Option nur vorübergehend in einem
+vertrauenswürdigen, abgeschotteten LAN verwenden. Der Installer gibt dafür
+standardmäßig Port 8080 auf der gewählten LAN-IPv4-Adresse frei. Ohne diese
+Option wird HTTPS direkt eingerichtet.
+
+Für HTTPS fragt das Setup nach einem Dashboard-DNS-Namen in einer erlaubten Zone,
+der erreichbaren IPv4-Adresse des NPM-Hosts und dessen HTTPS-Port
+(standardmäßig 443). Bei direkter HTTPS-Einrichtung legt es bei Bedarf den
+DNS-A-Eintrag und einen NPM-Proxy-Host an, beantragt das Zertifikat und prüft
+HTTPS. Im HTTP-Modus geschieht das später im Dashboard. Bestehende
+abweichende DNS-Einträge oder fremde Proxy-Hosts werden nicht überschrieben.
 Der Abschluss startet die systemd-Dienste und den lokalen Compose-Stack.
-Für den Browserzugriff einen HTTPS-Reverse-Proxy zum Frontend einrichten.
-Ein vorhandenes, vom Browser vertrauenswürdiges Zertifikat für den
-Dashboard-Namen verwenden. In NPM liegt das lokale Frontend im gemeinsamen
-Docker-Netz unter `frontend` auf Port 80, beim Git-Stack unter
-`cert-manager-frontend` auf Port 80.
-Die Stamm-CA muss auf den zugreifenden Geräten als vertrauenswürdig
-installiert sein. DNS-Auflösung und gegebenenfalls DHCP und Firewall
-separat einrichten.
+
+Für die erste Anmeldung den im Abschluss angezeigten Link öffnen
+und das zuvor angelegte Dashboard-Benutzerkonto verwenden. Das sichere
+HTTPS-Sitzungscookie wird nach der verbindlichen HTTPS-Aktivierung verwendet.
+Im HTTP-Modus unter **Einstellungen** zuerst **HTTPS einrichten** wählen.
+Danach die HTTPS-Adresse öffnen, erneut anmelden und **HTTPS verbindlich
+aktivieren** wählen. Bestehende Sitzungen werden dabei beendet.
+
+Auf dem Browser-Gerät muss der Name über DNS zur NPM-Adresse aufgelöst werden.
+Verwendest du einen anderen DNS-Server, dort den passenden A-Eintrag ergänzen.
+Die öffentliche Root CA aus
+`/etc/cert-manager/ca/root_ca.crt` muss dort als vertrauenswürdig installiert
+sein. Den SHA-256-Fingerabdruck vor dem Import über einen vertrauenswürdigen
+Weg vergleichen:
+
+```bash
+sudo openssl x509 -in /etc/cert-manager/ca/root_ca.crt -noout -fingerprint -sha256
+```
+
+Firewall und DNS-Auflösung auf dem Browser-Gerät gegebenenfalls separat
+einrichten. Das Dashboard-Zertifikat und seinen Proxy-Host für den weiteren
+Zugriff beibehalten. Nach der verbindlichen Aktivierung lehnt die API
+HTTP-Anfragen ab und leitet das Dashboard zur HTTPS-Adresse. Die
+HTTP-Portfreigabe bleibt im Compose-Stack bestehen und kann anschließend
+durch Entfernen von `compose.lan.yaml` aus `COMPOSE_FILE` und erneutes
+Deployment geschlossen werden. NPM- und Technitium-Verwaltungsports bei
+Bedarf separat freigeben.
 
 ### 3. Installation prüfen
 
@@ -225,11 +261,10 @@ sudo systemctl status cert-manager-host-agent.service --no-pager
 sudo journalctl -u cert-manager-renew.service -u npm-token-refresh.service -n 50 --no-pager
 ```
 
-Die Host-Prüfung kann bei laufendem lokalem Backend für die geschützten CA- und
-Infrastruktur-APIs HTTP 401 melden, da sie sich dort nicht anmeldet. Dadurch
-kann auch die Abschlussanzeige des Setups fehlschlagen, obwohl die Container
-laufen. In diesem Fall die Dienstzustände und die Erreichbarkeit nach der
-Anmeldung im Dashboard prüfen. Bei DNS-01-Fehlern die DNS-Auflösung aus Step-CA und die
+Bei abgebrochener HTTPS-Einrichtung das geschützte Protokoll
+`/etc/cert-manager/dashboard-setup.log` nur im privaten Administratorterminal
+prüfen. Nach Behebung kann `sudo /opt/cert-manager/bin/install-debian.sh --complete`
+den Abschluss erneut ausführen. Bei DNS-01-Fehlern die DNS-Auflösung aus Step-CA und die
 IP-Belegung des gemeinsamen Docker-Netzes kontrollieren.
 
 Vor Updates die Host-Konfiguration, CA-Daten und Laufzeitdaten sichern.

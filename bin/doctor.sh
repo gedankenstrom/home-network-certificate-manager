@@ -304,10 +304,10 @@ if command -v docker >/dev/null 2>&1 && [[ -r "$ENV_FILE" ]]; then
   running_services="$(docker compose --project-directory "$PROJECT_DIR" ps --services --filter status=running 2>/dev/null || true)"
   if grep -qx backend <<<"$running_services"; then
     if docker compose --project-directory "$PROJECT_DIR" exec -T backend python -c '
-import json, urllib.request
-for name, path in (("Backend", "/health"), ("CA", "/api/ca"), ("Infrastruktur", "/api/infrastructure")):
-    with urllib.request.urlopen("http://127.0.0.1:8000" + path, timeout=10) as response:
-        data = json.load(response)
+import main
+for name, check in (("Backend", main.health), ("CA", main.read_ca_status),
+                    ("Infrastruktur", main.read_infrastructure_status)):
+    data = check()
     status = data.get("status", "Antwort erhalten")
     print(name + ": " + str(status))
     if status != "ok":

@@ -9,6 +9,7 @@ import os
 import struct
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 import re
 import json
 
@@ -41,7 +42,7 @@ CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
-APP_VERSION = "0.6.2"
+APP_VERSION = "0.6.3"
 
 app = FastAPI(
     title="Home Network Certificate Manager",
@@ -454,6 +455,20 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
 sessions = auth.Sessions()
 COOKIE_NAME = "hnc_session"
 COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "true").lower() != "false"
+DASHBOARD_BOOTSTRAP = os.environ.get("DASHBOARD_HTTP_BOOTSTRAP", "false").lower() == "true"
+DASHBOARD_URL = os.environ.get("DASHBOARD_PUBLIC_URL", "")
+DASHBOARD_STATE = Path(os.environ.get("DASHBOARD_STATE_DIR", "/run/hnc-dashboard"))
+
+
+def https_required():
+    return COOKIE_SECURE or (DASHBOARD_BOOTSTRAP and (DASHBOARD_STATE / "https-required").is_file())
+
+
+def dashboard_https_request(request):
+    target = urlsplit(DASHBOARD_URL)
+    host = urlsplit("//" + request.headers.get("host", "")).hostname
+    return (target.scheme == "https" and bool(target.hostname) and host == target.hostname
+            and request.headers.get("x-forwarded-proto") == "https")
 
 
 def current_session(request):
@@ -467,6 +482,11 @@ def current_session(request):
 @app.middleware("http")
 async def protect_api(request: Request, call_next):
     path = request.url.path
+    if (DASHBOARD_BOOTSTRAP and (DASHBOARD_STATE / "https-required").is_file()
+            and (path == "/api" or path.startswith("/api/"))
+            and not dashboard_https_request(request)):
+        return JSONResponse({"detail": "Bitte die HTTPS-Adresse des Dashboards öffnen.",
+                             "https_url": DASHBOARD_URL}, status_code=403)
     if (path == "/api" or path.startswith("/api/")) and path != "/api/auth/login":
         session, configured = current_session(request)
         if not configured:
@@ -507,7 +527,8 @@ def login(payload: LoginRequest, request: Request):
     sessions.logout(request.cookies.get(COOKIE_NAME, ""))
     response = JSONResponse({"username": payload.username, "csrf": csrf})
     response.set_cookie(COOKIE_NAME, token, max_age=auth.SESSION_SECONDS, path="/",
-                        secure=COOKIE_SECURE, httponly=True, samesite="strict")
+                        secure=https_required() or request.headers.get("x-forwarded-proto") == "https",
+                        httponly=True, samesite="strict")
     return response
 
 
@@ -520,7 +541,38 @@ def session_info(request: Request):
 def logout(request: Request):
     sessions.logout(request.cookies.get(COOKIE_NAME, ""))
     response = JSONResponse({"status": "ok"})
-    response.delete_cookie(COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="strict")
+    response.delete_cookie(COOKIE_NAME, path="/", secure=https_required(), httponly=True, samesite="strict")
+    return response
+
+
+@app.post("/api/dashboard-https")
+def prepare_dashboard_https():
+    if not DASHBOARD_BOOTSTRAP or https_required():
+        raise HTTPException(status_code=409, detail="HTTP-Ersteinrichtung ist nicht aktiv.")
+    if (DASHBOARD_STATE / "https-ready").is_file():
+        raise HTTPException(status_code=409, detail="HTTPS ist bereits vorbereitet.")
+    return host_agent_request("/dashboard-https", method="POST", payload={})
+
+
+@app.post("/api/dashboard-https/confirm")
+def confirm_dashboard_https(request: Request):
+    if not DASHBOARD_BOOTSTRAP or not (DASHBOARD_STATE / "https-ready").is_file():
+        raise HTTPException(status_code=409, detail="HTTPS wurde noch nicht vorbereitet.")
+    if not dashboard_https_request(request):
+        raise HTTPException(status_code=400, detail="Bitte die konfigurierte HTTPS-Adresse öffnen.")
+    try:
+        fd = os.open(DASHBOARD_STATE / "https-required", os.O_WRONLY | os.O_CREAT |
+                     os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        os.close(fd)
+    except FileExistsError:
+        pass
+    except OSError:
+        raise HTTPException(status_code=500, detail="HTTPS-Einstellung konnte nicht gespeichert werden.")
+    # Discard all sessions created before the transport switch.
+    with sessions.lock:
+        sessions.sessions.clear()
+    response = JSONResponse({"status": "ok"})
+    response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
     return response
 
 
@@ -599,6 +651,9 @@ def api_system_status():
 def api_settings():
     # Explicit allowlist. Never return tokens, credentials or private key paths.
     return {"version": APP_VERSION, "managed_zones": list(MANAGED_DOMAIN_ZONES),
+            "dashboard_https": {"bootstrap": DASHBOARD_BOOTSTRAP and not https_required(),
+                "ready": (DASHBOARD_STATE / "https-ready").is_file(),
+                "required": https_required(), "url": DASHBOARD_URL if DASHBOARD_BOOTSTRAP else ""},
             "ca": {"host": CA_TLS_HOST, "port": CA_PORT},
             "npm": {"host": NPM_HOST, "port": NPM_PORT},
             "dns": {"host": DNS_HOST, "port": DNS_PORT, "web_port": DNS_WEB_PORT,
