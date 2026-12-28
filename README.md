@@ -41,7 +41,7 @@ sudo docker compose version
 ### 1. Projekt installieren
 
 ```bash
-git clone --branch v0.6.1 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.6.2 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
