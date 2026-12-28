@@ -17,7 +17,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/cert-manager/acme /var/lib/cert-manager/certs
+ReadWritePaths=/var/lib/cert-manager/acme /var/lib/cert-manager/certs /var/lib/cert-manager/dashboard
 
 [Install]
 WantedBy=multi-user.target

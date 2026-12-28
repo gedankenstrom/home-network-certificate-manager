@@ -25,3 +25,7 @@ class FinishSetupTests(unittest.TestCase):
         summary = finish.render_summary({}, {"NPM_IDENTITY": "CHANGE_ME"}, {})
         self.assertIn("Zugangsdaten nicht hinterlegt", summary)
         self.assertNotIn("CHANGE_ME", summary)
+
+    def test_dashboard_accounts_are_identified_without_passwords(self):
+        summary = finish.render_summary({}, {}, {}, ["admin"])
+        self.assertIn("Dashboard-Benutzer: admin", summary)

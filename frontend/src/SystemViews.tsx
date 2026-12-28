@@ -13,6 +13,7 @@ type ProjectSettings = {
   ca: { host: string; port: number }; npm: { host: string; port: number };
   dns: { host: string; port: number; web_port: number; test_name: string };
   renewal: { remaining_fraction: number };
+  dashboard_https: { bootstrap: boolean; ready: boolean; required: boolean; url: string };
 };
 export const refreshOptions = [30, 60, 120, 300];
 const preferenceKey = "hnc.dashboard.refreshSeconds";
@@ -81,6 +82,43 @@ export function SettingsView({ refreshSeconds, setRefreshSeconds }: {
   refreshSeconds: number; setRefreshSeconds: (value: number) => void;
 }) {
   const { data, error, load } = useResource<ProjectSettings>("/api/settings");
+  const [httpsMessage, setHttpsMessage] = useState("");
+  const [httpsBusy, setHttpsBusy] = useState(false);
+  const prepareHttps = async () => {
+    setHttpsBusy(true); setHttpsMessage("HTTPS wird eingerichtet. Die DNS-Prüfung kann einige Minuten dauern.");
+    try {
+      const response = await apiFetch("/api/dashboard-https", { method: "POST" });
+      const job = await response.json() as { job_id?: string; detail?: string };
+      if (!response.ok || !job.job_id) throw new Error(job.detail || "HTTPS-Auftrag konnte nicht gestartet werden.");
+      for (let attempt = 800; attempt > 0; attempt--) {
+        await new Promise(resolve => window.setTimeout(resolve, 1200));
+        const status = await apiFetch("/api/manage/jobs/" + encodeURIComponent(job.job_id));
+        if (!status.ok) throw new Error("Auftragsstatus nicht erreichbar.");
+        const result = await status.json() as { status: string };
+        if (result.status === "failed") throw new Error("HTTPS-Einrichtung fehlgeschlagen. Host-Agent-Protokoll prüfen.");
+        if (result.status === "completed") {
+          setHttpsMessage("HTTPS ist vorbereitet. Öffne die HTTPS-Adresse und melde dich dort an.");
+          await load();
+          return;
+        }
+      }
+      throw new Error("Zeitüberschreitung. Den Host-Agent-Status prüfen.");
+    } catch (reason) { setHttpsMessage(reason instanceof Error ? reason.message : "HTTPS-Einrichtung fehlgeschlagen."); }
+    finally { setHttpsBusy(false); }
+  };
+  const confirmHttps = async () => {
+    setHttpsBusy(true);
+    try {
+      const response = await apiFetch("/api/dashboard-https/confirm", { method: "POST" });
+      if (!response.ok) throw new Error("HTTPS konnte nicht aktiviert werden.");
+      window.location.replace(data?.dashboard_https.url || "/");
+    } catch (reason) {
+      setHttpsMessage(reason instanceof Error ? reason.message : "HTTPS konnte nicht aktiviert werden.");
+      setHttpsBusy(false);
+    }
+  };
+  const onHttps = !!data?.dashboard_https?.url?.startsWith("https://") &&
+    window.location.origin === new URL(data.dashboard_https.url).origin;
   return <div className="operations-view">
     <div className="section-heading"><h2>Einstellungen</h2>
       <button className="secondary-button" onClick={() => void load()}><RefreshCw size={15} /> Konfiguration laden</button>
@@ -97,6 +135,17 @@ export function SettingsView({ refreshSeconds, setRefreshSeconds }: {
     {error && <div className="panel compact-panel" role="alert">Projektkonfiguration konnte nicht geladen werden.</div>}
     {!data && !error && <div className="panel compact-panel">Konfiguration wird geladen …</div>}
     {data && <>
+      {data.dashboard_https?.bootstrap && <section className="panel compact-panel">
+        <div className="panel-title"><ShieldCheck /> HTTPS für das Dashboard</div>
+        <p className="view-note">Die Erstanmeldung über HTTP überträgt Passwort und Sitzung unverschlüsselt. Richte HTTPS nach der Einrichtung ein.</p>
+        {!data.dashboard_https.ready ? <button className="secondary-button" disabled={httpsBusy} onClick={() => void prepareHttps()}>
+          HTTPS einrichten
+        </button> : onHttps ? <button className="secondary-button" disabled={httpsBusy} onClick={() => void confirmHttps()}>
+          HTTPS verbindlich aktivieren
+        </button> : <a className="secondary-button" href={data.dashboard_https.url}>HTTPS-Adresse öffnen</a>}
+        {data.dashboard_https.ready && <p className="view-note">Für die HTTPS-Adresse muss der DNS-Name erreichbar und die Root CA im Browser vertrauenswürdig sein. Nach der Aktivierung ist eine erneute Anmeldung erforderlich.</p>}
+        {httpsMessage && <p role="status" className="view-note">{httpsMessage}</p>}
+      </section>}
       <section className="panel compact-panel">
         <div className="panel-title"><Network /> Projektkonfiguration</div>
         <dl className="detail-list">

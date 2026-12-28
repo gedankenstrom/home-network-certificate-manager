@@ -2,7 +2,7 @@
 # in Portainer before deployment. Host services and secrets must already exist.
 services:
   backend:
-    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.6.2}
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.6.3}
     pull_policy: always
     restart: unless-stopped
     security_opt:
@@ -31,9 +31,16 @@ services:
       HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
       AUTH_USER_FILE: /run/hnc-auth/users.json
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      DASHBOARD_HTTP_BOOTSTRAP: ${DASHBOARD_HTTP_BOOTSTRAP:-false}
+      DASHBOARD_STATE_DIR: /run/hnc-dashboard
     extra_hosts:
       - "${HOST_AGENT_TLS_NAME:?Set HOST_AGENT_TLS_NAME}:host-gateway"
     volumes:
+      - type: bind
+        source: /var/lib/cert-manager/dashboard
+        target: /run/hnc-dashboard
+        bind:
+          create_host_path: false
       - type: bind
         source: ${CERT_EXPORT_DIR:-/var/lib/cert-manager/certs}
         target: /app/certs
@@ -63,7 +70,7 @@ services:
       ca_dns: {}
 
   frontend:
-    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.6.2}
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.6.3}
     pull_policy: always
     restart: unless-stopped
     security_opt:

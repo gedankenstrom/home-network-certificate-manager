@@ -84,9 +84,10 @@ def run_job(job_id, action, domain):
         job["started_at"] = utc_now()
     append_log(job_id, f"[{utc_now()}] Auftrag gestartet: {action} {domain}")
 
-    script = (ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT if action == "delete"
+    script = (PROJECT_DIR / "bin/setup-dashboard-proxy.py" if action == "https"
+              else ADD_SCRIPT if action == "issue" else REMOVE_SCRIPT if action == "delete"
               else PROJECT_DIR / "bin" / "renew-certificates.py")
-    timeout = 660 if action in ("issue", "renew") else 120
+    timeout = 900 if action == "https" else 660 if action in ("issue", "renew") else 120
     if not script.is_file():
         append_log(job_id, "FEHLER: Verwaltungsskript fehlt.")
         with jobs_lock:
@@ -96,7 +97,8 @@ def run_job(job_id, action, domain):
     try:
         with operation_lock:
             append_log(job_id, "Warte auf exklusiven Verwaltungszugriff …")
-            command = ([sys.executable, str(script), "--worker", "--domain", domain]
+            command = ([sys.executable, str(script), "--activate", domain] if action == "https"
+                       else [sys.executable, str(script), "--worker", "--domain", domain]
                        if action == "renew" else [str(script), domain])
             process = subprocess.Popen(
                 command,
@@ -198,6 +200,21 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = self.path.lstrip("/")
+        if action == "dashboard-https":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                state = json.loads(Path("/etc/cert-manager/dashboard-setup.json").read_text())
+                domain = state["name"]
+                if not state.get("http_bootstrap") or not valid_domain(domain):
+                    raise ValueError()
+            except (OSError, ValueError, KeyError):
+                send_json(self, 409, {"error": "Keine HTTP-Ersteinrichtung konfiguriert."})
+                return
+            self.start_job("https", domain)
+            return
         if action not in ("issue", "delete", "renew"):
             send_json(self, 404, {"error": "Unbekannter Endpunkt"})
             return
@@ -240,6 +257,9 @@ class AgentHandler(BaseHTTPRequestHandler):
             send_json(self, 500, {"error": "Verwaltungsskript fehlt oder ist nicht ausführbar"})
             return
 
+        self.start_job(action, domain)
+
+    def start_job(self, action, domain):
         job_id = secrets.token_urlsafe(24)
         job = {
             "job_id": job_id, "domain": domain, "action": action,

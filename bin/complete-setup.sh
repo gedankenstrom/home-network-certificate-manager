@@ -23,4 +23,14 @@ for attempt in {1..30}; do
   sleep 2
 done
 [[ "$ready" -eq 1 ]] || { echo "Backend wurde nicht rechtzeitig bereit." >&2; exit 1; }
+if [[ -f /etc/cert-manager/dashboard-setup.json ]]; then
+  if python3 -c 'import json; exit(not json.load(open("/etc/cert-manager/dashboard-setup.json")).get("http_bootstrap", False))'; then
+    echo "HTTP-Erstanmeldung bereit. HTTPS kann später in den Dashboard-Einstellungen eingerichtet werden."
+  else
+    python3 ./bin/setup-dashboard-proxy.py --prepare
+  fi
+else
+  echo "HTTPS-Dashboard nicht eingerichtet. Für die geführte Einrichtung --setup starten." >&2
+  exit 1
+fi
 exec python3 ./bin/finish-setup.py
