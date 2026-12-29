@@ -24,9 +24,14 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 import auth
+import pki_lab_client
 
 from domain_policy import allowed_domain, configured_zones
 from service_links import public_links
+from pki_lifecycle import parse_ca, describe, chain_valid, migration_plan
+from pki_policy import assess, lifecycle
+from pki_readiness import readiness
+from pki_production_review import review as production_review
 
 CERT_DIR = Path(os.environ.get("CERT_DIR", "/app/certs"))
 CA_DIR = Path(os.environ.get("CA_DIR", "/app/ca"))
@@ -37,12 +42,13 @@ CA_DOCKER_HOST = os.environ.get("CA_DOCKER_HOST", "step-ca")
 CA_TLS_HOST = os.environ.get("CA_TLS_HOST", "step-ca.example.internal")
 CA_PORT = int(os.environ.get("CA_PORT", "9000"))
 CA_ROOT_CERT = CA_DIR / os.environ.get("CA_ROOT_CERT_FILE", "root_ca.crt")
+CA_TRUST_BUNDLE = Path(os.environ.get("CA_TRUST_BUNDLE_FILE") or CA_ROOT_CERT)
 CA_INTERMEDIATE_CERT = CA_DIR / os.environ.get("CA_INTERMEDIATE_CERT_FILE", "intermediate_ca.crt")
 CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
-APP_VERSION = "0.6.3"
+APP_VERSION = "0.7.0-rc.1"
 
 app = FastAPI(
     title="Home Network Certificate Manager",
@@ -55,6 +61,8 @@ app = FastAPI(
 async def validation_error(request: Request, error: RequestValidationError):
     if request.url.path == "/api/auth/login":
         return JSONResponse({"detail": "Ungültige Anmeldedaten."}, status_code=400)
+    if request.url.path.startswith("/api/pki/"):
+        return JSONResponse({"detail": "Ungültige öffentliche CA-Daten."}, status_code=400)
     return await request_validation_exception_handler(request, error)
 
 
@@ -151,7 +159,7 @@ class SmallstepHTTPSConnection(http.client.HTTPSConnection):
 
 def request_smallstep(path):
     started = time.perf_counter()
-    context = ssl.create_default_context(cafile=str(CA_ROOT_CERT))
+    context = ssl.create_default_context(cafile=str(CA_TRUST_BUNDLE))
     connection = SmallstepHTTPSConnection(
         CA_TLS_HOST,
         port=CA_PORT,
@@ -200,9 +208,8 @@ def read_ca_certificate(filename, display_name):
         now = datetime.now(timezone.utc)
         not_before = certificate.not_valid_before_utc
         not_after = certificate.not_valid_after_utc
-        status, days_remaining = certificate_status(
-            not_before, not_after, now
-        )
+        policy = assess("root" if display_name == "Root CA" else "intermediate", not_before, not_after, now)
+        status, days_remaining = policy["status"], policy["days_remaining"]
 
         return {
             "name": display_name,
@@ -237,10 +244,10 @@ def read_ca_status():
     certificate_statuses = [root["status"], intermediate["status"]]
     if not health["reachable"] or not acme["reachable"]:
         overall_status = "error"
-    elif any(status in ("expired", "not_yet_valid", "error")
+    elif any(status in ("critical", "expired", "not_yet_valid", "error")
              for status in certificate_statuses):
         overall_status = "critical"
-    elif any(status in ("critical", "warning")
+    elif any(status == "warning"
              for status in certificate_statuses):
         overall_status = "warning"
     else:
@@ -348,22 +355,108 @@ def api_ca():
     return read_ca_status()
 
 
+def current_pki():
+    certs = []
+    for path in (CA_ROOT_CERT, CA_INTERMEDIATE_CERT):
+        try:
+            certs.append(parse_ca(path.read_bytes()))
+        except (OSError, ValueError, TypeError, x509.ExtensionNotFound, UnsupportedAlgorithm):
+            certs.append(None)
+    root, intermediate = certs
+    return lifecycle(describe(root) if root else None,
+                     describe(intermediate) if intermediate else None,
+                     bool(root and intermediate and chain_valid(root, intermediate)))
+
+
+@app.get("/api/pki/lifecycle")
+def api_pki_lifecycle():
+    return current_pki()
+
+
+class PublicCAPair(BaseModel):
+    root: str = Field(max_length=16384)
+    intermediate: str = Field(max_length=16384)
+
+
+@app.post("/api/pki/plan")
+def api_pki_plan(payload: PublicCAPair):
+    try:
+        return migration_plan(current_pki(), payload.root.encode("ascii"),
+                              payload.intermediate.encode("ascii"))
+    except (ValueError, TypeError, UnicodeError, x509.ExtensionNotFound, UnsupportedAlgorithm):
+        raise HTTPException(status_code=400, detail="Öffentliche CA-Zertifikate oder Vertrauenskette ungültig.") from None
+
+
+@app.post("/api/pki/readiness")
+def api_pki_readiness(payload: PublicCAPair):
+    current = current_pki()
+    try:
+        plan = migration_plan(current, payload.root.encode("ascii"), payload.intermediate.encode("ascii"))
+    except (ValueError, TypeError, UnicodeError, x509.ExtensionNotFound, UnsupportedAlgorithm):
+        raise HTTPException(status_code=400, detail="Öffentliche CA-Zertifikate oder Vertrauenskette ungültig.") from None
+    return readiness(plan, current, read_ca_status(), read_infrastructure_status())
+
+
+@app.post("/api/pki/production-review")
+def api_pki_production_review(payload: PublicCAPair):
+    current = current_pki()
+    try:
+        plan = migration_plan(current, payload.root.encode("ascii"), payload.intermediate.encode("ascii"))
+    except (ValueError, TypeError, UnicodeError, x509.ExtensionNotFound, UnsupportedAlgorithm):
+        raise HTTPException(status_code=400, detail="Öffentliche CA-Kette ungültig.") from None
+    return production_review(current, plan, api_pki_production_status())
+
+
+def lab_request(action, **values):
+    if not pki_lab_client.SOCKET:
+        raise HTTPException(status_code=404, detail="Laborsteuerung deaktiviert.")
+    try:
+        return pki_lab_client.request(action, **values)
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Laborsteuerung nicht erreichbar.") from None
+
+
+@app.get("/api/pki/lab")
+def api_pki_lab():
+    if not pki_lab_client.SOCKET:
+        return {"enabled": False}
+    return {"enabled": True, **lab_request("status")}
+
+
+class LabConfirmation(BaseModel):
+    confirmation: str = Field(max_length=128)
+    backup_id: str | None = Field(default=None, max_length=32)
+
+
+@app.post("/api/pki/lab/{action}")
+def api_pki_lab_action(action: str, payload: LabConfirmation):
+    if action not in ("migrate", "rollback", "integration", "suite", "approved-migrate", "approved-integration", "approved-suite", "approved-rehearsal"):
+        raise HTTPException(status_code=404)
+    if action == "rollback" and not re.fullmatch(r"[0-9a-f]{32}", payload.backup_id or ""):
+        raise HTTPException(status_code=400, detail="Ungültige Sicherungs-ID.")
+    return lab_request(action, confirmation=payload.confirmation, backup_id=payload.backup_id or "")
+
+
+@app.get("/api/pki/lab/jobs/{job_id}")
+def api_pki_lab_job(job_id: str):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=400, detail="Ungültige Auftrags-ID.")
+    return lab_request("job", id=job_id)
+
+
 def ca_certificate_download(intermediate=False):
     try:
-        root = x509.load_pem_x509_certificate(CA_ROOT_CERT.read_bytes())
-        certificate = (x509.load_pem_x509_certificate(CA_INTERMEDIATE_CERT.read_bytes())
-                       if intermediate else root)
-        for ca in (root, certificate):
-            if not ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
-                raise ValueError("Kein CA-Zertifikat")
-        if intermediate and certificate == root:
-            raise ValueError("Intermediate und Root CA sind identisch")
-        root.verify_directly_issued_by(root)
-        certificate.verify_directly_issued_by(root)
+        root = parse_ca(CA_ROOT_CERT.read_bytes())
+        certificate = parse_ca(CA_INTERMEDIATE_CERT.read_bytes()) if intermediate else root
+        if intermediate:
+            if not chain_valid(root, certificate):
+                raise ValueError("Ungültige CA-Kette")
+        else:
+            root.verify_directly_issued_by(root)
         public_certificate = certificate.public_bytes(Encoding.PEM)
     except (OSError, ValueError, TypeError, x509.ExtensionNotFound, InvalidSignature, UnsupportedAlgorithm):
         raise HTTPException(status_code=503, detail="CA-Zertifikat nicht verfügbar.") from None
-    filename = "intermediate_ca.crt" if intermediate else "root_ca.crt"
+    filename = "intermediate-ca.crt" if intermediate else "root-ca.crt"
     return Response(
         content=public_certificate,
         media_type="application/x-pem-file",
@@ -450,6 +543,153 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
     if not isinstance(result, dict):
         raise HTTPException(status_code=502, detail="Ungültige Antwort vom Host-Agent.")
     return result
+
+
+@app.get("/api/pki/production-status")
+def api_pki_production_status():
+    try:
+        result = (pki_lab_client.request("production-status") if pki_lab_client.SOCKET
+                  else host_agent_request("/pki/production-status"))
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"available": False, "reason": "Host-Agent oder Statusschnittstelle nicht erreichbar."}
+    if result.get("available") is not True:
+        return {"available": False, "reason": "Kein gültiger, aktueller Host-Prüfbericht verfügbar."}
+    keys = ("plan_sha256", "current_root_sha256", "new_root_sha256", "new_intermediate_sha256")
+    if (not all(isinstance(result.get(key), str) and len(result[key]) == 64
+                and all(char in "0123456789abcdefABCDEF" for char in result[key]) for key in keys)
+            or type(result.get("checked_at")) is not int or type(result.get("expires_at")) is not int
+            or type(result.get("root_changed")) is not bool):
+        return {"available": False, "reason": "Host-Prüfbericht konnte nicht validiert werden."}
+    return {"available": True, **{key: result[key] for key in
+            (*keys, "checked_at", "expires_at", "root_changed")}}
+
+
+@app.get("/api/pki/approval-preview")
+def api_pki_approval_preview():
+    lab = bool(pki_lab_client.SOCKET)
+    try:
+        result = (pki_lab_client.request("approval-preview") if pki_lab_client.SOCKET
+                  else host_agent_request("/pki/approval-preview", timeout=190))
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"available": False, "lab": lab}
+    keys = ("plan_sha256", "current_root_sha256", "new_root_sha256", "new_intermediate_sha256")
+    if (result.get("available") is not True or type(result.get("root_changed")) is not bool
+            or not all(isinstance(result.get(k), str) and re.fullmatch(r"[0-9A-Fa-f]{64}", result[k])
+                       for k in keys)):
+        return {"available": False, "lab": lab}
+    return {"available": True, "lab": lab, "root_changed": result["root_changed"],
+            **{key: result[key] for key in keys}}
+
+
+class IssuedPair(PublicCAPair):
+    issuance_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+class CSRRequest(BaseModel):
+    confirmed: bool
+
+
+@app.get("/api/pki/csr-status")
+def api_csr_status():
+    if pki_lab_client.SOCKET:
+        return {"available": False}
+    try:
+        result = host_agent_request("/pki/csr-status")
+        return {"available": result.get("available") is True,
+                "known_root_key_present": result.get("known_root_key_present") is True}
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"available": False}
+
+
+@app.post("/api/pki/csr-create")
+def api_csr_create(payload: CSRRequest):
+    if pki_lab_client.SOCKET or payload.confirmed is not True:
+        raise HTTPException(status_code=403, detail="Die Erstellung wurde nicht bestätigt.")
+    try:
+        result = host_agent_request("/pki/csr-create", method="POST",
+                                    payload=payload.model_dump(), timeout=190)
+        if (not re.fullmatch(r"[0-9a-f]{32}", str(result.get("issuance_id", ""))) or
+                not isinstance(result.get("csr"), str) or len(result["csr"]) > 16384 or
+                not result["csr"].startswith("-----BEGIN CERTIFICATE REQUEST-----")):
+            raise ValueError()
+        return {"issuance_id": result["issuance_id"], "csr": result["csr"]}
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Die Anforderung konnte nicht erstellt werden. Bitte Host-Dienst und geschützte CA-Konfiguration prüfen lassen.") from None
+
+
+class ProductionApproval(BaseModel):
+    confirmation: str = Field(pattern=r"^APPROVE [0-9a-f]{64}$", max_length=72)
+    trust_confirmation: str = Field(pattern=r"^(?:TRUST [0-9A-F]{64})?$", max_length=70)
+
+
+class ProductionExecution(BaseModel):
+    confirmation: str = Field(pattern=r"^EXECUTE [0-9a-f]{64}$", max_length=72)
+
+
+@app.post("/api/pki/prepare")
+def api_pki_prepare(payload: IssuedPair):
+    if pki_lab_client.SOCKET:
+        raise HTTPException(status_code=503, detail="Host-Planung im Labor nicht verfügbar.")
+    try:
+        result = host_agent_request("/pki/prepare", method="POST",
+                                    payload=payload.model_dump(exclude_none=True), timeout=190)
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Host-Planung fehlgeschlagen. Host-Konfiguration, Schlüssel und Sicherungsnachweis prüfen.") from None
+    if result.get("prepared") is not True or not re.fullmatch(r"[0-9a-f]{64}", str(result.get("plan_sha256", ""))):
+        raise HTTPException(status_code=502, detail="Ungültige Antwort der Host-Planung.")
+    return {"prepared": True, "plan_sha256": result["plan_sha256"]}
+
+
+@app.get("/api/pki/execution-status")
+def api_pki_execution_status():
+    # The laboratory never receives access to the production execution socket.
+    if pki_lab_client.SOCKET:
+        return {"available": False, "phase": "idle"}
+    try:
+        result = host_agent_request("/pki/execution-status", timeout=190)
+        if result.get("phase") not in ("idle", "preparing", "ready", "switching", "renewing", "verifying",
+                                       "completed", "recovering", "recovered", "failed"):
+            raise ValueError()
+        output = {"phase": result["phase"], "available": False}
+        for key in ("plan_sha256", "approved_plan_sha256"):
+            if isinstance(result.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", result[key]):
+                output[key] = result[key]
+        for key in ("verified", "total"):
+            if type(result.get(key)) is int and 0 <= result[key] <= 100:
+                output[key] = result[key]
+        if result["phase"] == "recovered" and result.get("failure_code") in (
+                "acme_tls", "acme_dns", "acme_deployment", "acme_connection", "acme_authorization", "acme_unknown"):
+            output["failure_code"] = result["failure_code"]
+        output["available"] = result.get("available") is True and "approved_plan_sha256" in output
+        return output
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"available": False, "phase": "unavailable"}
+
+
+@app.post("/api/pki/execute")
+def api_pki_execute(payload: ProductionExecution):
+    if pki_lab_client.SOCKET:
+        raise HTTPException(status_code=403, detail="Produktive Ausführung im Labor gesperrt.")
+    try:
+        result = host_agent_request("/pki/execute", method="POST", payload=payload.model_dump(), timeout=190)
+        if result.get("started") is not True:
+            raise ValueError()
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Ausführung konnte nicht gestartet werden.") from None
+    return {"started": True}
+
+
+@app.post("/api/pki/approve")
+def api_pki_approve(payload: ProductionApproval):
+    try:
+        result = (pki_lab_client.request("approve", **payload.model_dump()) if pki_lab_client.SOCKET
+                  else host_agent_request("/pki/approve", method="POST",
+                                          payload=payload.model_dump(), timeout=190))
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Freigabe konnte nicht bestätigt werden.") from None
+    if result.get("approved") is not True or not re.fullmatch(r"[0-9a-f]{64}", str(result.get("plan_sha256", ""))):
+        raise HTTPException(status_code=502, detail="Ungültige Freigabeantwort.")
+    return {"approved": True, "plan_sha256": result["plan_sha256"]}
 
 
 sessions = auth.Sessions()

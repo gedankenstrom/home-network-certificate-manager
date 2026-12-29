@@ -1,0 +1,15 @@
+[Unit]
+Description=Certificate Manager PKI approval request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-approval-service.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/etc/cert-manager/pki-production /etc/cert-manager/pki-status
+RuntimeMaxSec=180

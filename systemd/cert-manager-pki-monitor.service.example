@@ -1,0 +1,13 @@
+[Unit]
+Description=Home Network Certificate Manager CA lifecycle check
+
+[Service]
+Type=oneshot
+User=cert-manager
+Group=cert-manager
+ExecStart=/usr/bin/python3 /opt/cert-manager/bin/check-ca-lifecycle.py
+SuccessExitStatus=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

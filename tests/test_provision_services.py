@@ -3,6 +3,7 @@ import importlib.util
 import ipaddress
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -23,6 +24,24 @@ class ProvisionServicesTests(unittest.TestCase):
         for zone in ("", "localhost", "*.home.arpa", "home.arpa;id", "127.0.0.1",
                      "-bad.home.arpa", "x" * 64 + ".arpa"):
             self.assertFalse(provision.valid_zone(zone), zone)
+
+    def test_root_custody_blocks_host_key_and_requires_confirmation(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(provision, "STACK", Path(temporary)):
+            key = Path(temporary) / "step/secrets/root_ca_key"
+            key.parent.mkdir(parents=True)
+            key.write_text("test fixture")
+            with self.assertRaisesRegex(ValueError, "Root-Schlüssel"):
+                provision.confirm_root_custody({})
+            key.unlink()
+            with patch("builtins.input", return_value=""), patch.object(provision, "save_state") as save:
+                with self.assertRaisesRegex(ValueError, "nicht bestätigt"):
+                    provision.confirm_root_custody({})
+                save.assert_not_called()
+            state = {}
+            with patch("builtins.input", return_value="OFFLINE"), patch.object(provision, "save_state") as save:
+                provision.confirm_root_custody(state)
+                self.assertTrue(state["root_custody_confirmed"])
+                save.assert_called_once_with(state)
 
     def test_subnet_avoids_existing_routes(self):
         chosen = provision.choose_subnet(["172.30.68.0/24", "172.30.69.0/24", "0.0.0.0/0"])

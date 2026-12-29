@@ -69,19 +69,21 @@ tar -C "$PROJECT_DIR" \
   --exclude='*/.DS_Store' --exclude='.DS_Store' \
   --exclude='*.key' --exclude='*.pem' --exclude='*.p12' --exclude='*.pfx' \
   --exclude='*.crt' --exclude='*.cer' \
+  --exclude='*.csr' --exclude='*.age' --exclude='*.tar' --exclude='*.tar.gz' \
+  --exclude='*/.env' --exclude='*/.env.local' --exclude='*/.npmrc' \
   --exclude='host-agent/api-token' --exclude='host-agent/token' \
   --exclude='host-agent/credentials' \
   --exclude='config/host-agent.env' --exclude='config/npm-deploy.env' \
   --exclude='config/npm-credentials' \
   --exclude='*/__pycache__' --exclude='*/node_modules' --exclude='*/dist' \
-  -cf - backend frontend bin host-agent config systemd docs portainer compose.yaml compose.lan.yaml .env.example README.md LICENSE \
+  -cf - backend frontend bin host-agent config systemd docs portainer compose.yaml compose.lan.yaml .env.example README.md LICENSE SECURITY.md CHANGELOG.md \
   | tar --no-same-owner -C "$INSTALL_DIR" -xf -
 for item in backend frontend bin host-agent config systemd docs portainer; do
   chown -R root:"$SERVICE_GROUP" "$INSTALL_DIR/$item"
   find "$INSTALL_DIR/$item" -type d -exec chmod 0750 {} +
   find "$INSTALL_DIR/$item" -type f -exec chmod u=rw,g=r,o= {} +
 done
-for item in compose.yaml compose.lan.yaml .env.example README.md LICENSE; do
+for item in compose.yaml compose.lan.yaml .env.example README.md LICENSE SECURITY.md CHANGELOG.md; do
   install -o root -g "$SERVICE_GROUP" -m 0640 "$PROJECT_DIR/$item" "$INSTALL_DIR/$item"
 done
 find "$INSTALL_DIR/bin" -type f \( -name '*.sh' -o -name '*.py' \) \
@@ -168,7 +170,10 @@ host_agent_token_file="$(read_config_value "$INSTALL_DIR/.env" HOST_AGENT_TOKEN_
 create_token_if_missing "$host_agent_token_file" root "$SERVICE_GROUP" 0640 "$SERVICE_GROUP"
 
 for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-refresh.timer \
-  cert-manager-renew.service cert-manager-renew.timer; do
+  cert-manager-renew.service cert-manager-renew.timer \
+  cert-manager-pki-monitor.service cert-manager-pki-monitor.timer \
+  cert-manager-pki-approval.socket cert-manager-pki-approval@.service \
+  cert-manager-pki-migrate.service cert-manager-pki-recovery.service; do
   source="$INSTALL_DIR/systemd/$unit.example"
   destination="/etc/systemd/system/$unit"
   install_if_missing "$source" "$destination" root root 0644

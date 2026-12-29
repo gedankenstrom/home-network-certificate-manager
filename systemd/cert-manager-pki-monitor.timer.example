@@ -1,0 +1,11 @@
+[Unit]
+Description=Check CA certificate lifetimes hourly
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=300
+Unit=cert-manager-pki-monitor.service
+
+[Install]
+WantedBy=timers.target

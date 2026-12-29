@@ -310,7 +310,7 @@ for name, check in (("Backend", main.health), ("CA", main.read_ca_status),
     data = check()
     status = data.get("status", "Antwort erhalten")
     print(name + ": " + str(status))
-    if status != "ok":
+    if status != "ok" and not (name == "CA" and status == "warning"):
         raise SystemExit(name + " meldet keinen Status ok")
 '; then
       ok "Laufzeitprüfung im Backend abgeschlossen"

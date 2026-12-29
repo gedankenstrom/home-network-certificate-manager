@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificate Manager PKI approval socket
+
+[Socket]
+ListenStream=/run/cert-manager-pki-approval.sock
+SocketUser=root
+SocketGroup=cert-manager
+SocketMode=0660
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

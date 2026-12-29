@@ -26,6 +26,8 @@ TLS_KEY_FILE = Path(os.environ.get("HOST_AGENT_TLS_KEY_FILE", ""))
 sys.path.insert(0, str(PROJECT_DIR / "backend"))
 from domain_policy import allowed_domain, configured_zones
 from renewal_status import renewal_status
+from pki_production_status import public_status as pki_public_status
+import pki_approval_socket
 
 DOMAIN_ZONES = configured_zones()
 MAX_BODY_SIZE = 4096
@@ -171,6 +173,43 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/pki/csr-status":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, pki_approval_socket.request("csr-status"))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Host-Konfiguration nicht verfügbar."})
+            return
+        if parsed.path == "/pki/execution-status":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, pki_approval_socket.request("execution-status"))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Ausführungsstatus nicht verfügbar."})
+            return
+        if parsed.path == "/pki/approval-preview":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, pki_approval_socket.request("preview"))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Freigabedienst nicht verfügbar oder Host-Prüfung fehlgeschlagen."})
+            return
+        if parsed.path == "/pki/production-status":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401 if message == "Nicht autorisiert" else 500, {"error": message})
+                return
+            send_json(self, 200, pki_public_status())
+            return
         if parsed.path == "/renewal/status":
             ok, message = self.authorized()
             if not ok:
@@ -200,6 +239,71 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = self.path.lstrip("/")
+        if action == "pki/csr-create":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 1024:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) != {"confirmed"}:
+                    raise ValueError()
+                send_json(self, 200, pki_approval_socket.request("csr-create", **body))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Anforderung konnte nicht erstellt werden. Geschützte Host-Konfiguration prüfen."})
+            return
+        if action == "pki/prepare":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 40000:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) not in ({"root", "intermediate"}, {"root", "intermediate", "issuance_id"}):
+                    raise ValueError()
+                send_json(self, 200, pki_approval_socket.request("prepare", **body))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Host-Plan konnte nicht vorbereitet werden."})
+            return
+        if action == "pki/execute":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= MAX_BODY_SIZE:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) != {"confirmation"}:
+                    raise ValueError()
+                send_json(self, 200, pki_approval_socket.request("execute", **body))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Ausführung konnte nicht gestartet werden."})
+            return
+        if action == "pki/approve":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= MAX_BODY_SIZE:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) != {"confirmation", "trust_confirmation"}:
+                    raise ValueError()
+                result = pki_approval_socket.request("approve", **body)
+                send_json(self, 200, result)
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Freigabe konnte nicht bestätigt werden. Host-Status prüfen."})
+            return
         if action == "dashboard-https":
             ok, message = self.authorized()
             if not ok:

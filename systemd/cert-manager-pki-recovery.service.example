@@ -1,0 +1,14 @@
+[Unit]
+Description=Certificate Manager PKI migration recovery
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+Before=cert-manager-host-agent.service cert-manager-renew.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-host-execute.py recover-if-pending
+TimeoutStartSec=24h
+
+[Install]
+WantedBy=multi-user.target

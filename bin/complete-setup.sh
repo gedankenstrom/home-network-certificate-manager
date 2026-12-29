@@ -11,7 +11,7 @@ python3 ./bin/manage-dashboard-users.py init
 python3 ./bin/setup-runtime.py --prepare
 systemctl start npm-token-refresh.service
 ./bin/doctor.sh
-systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer cert-manager-renew.timer
+systemctl enable --now cert-manager-host-agent.service npm-token-refresh.timer cert-manager-renew.timer cert-manager-pki-monitor.timer
 docker compose up -d --build
 ready=0
 for attempt in {1..30}; do

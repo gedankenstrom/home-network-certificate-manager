@@ -1,8 +1,9 @@
 import { apiFetch } from "./api";
 import { JobProgress, type ProgressJob } from "./JobProgress";
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Clock, Copy, Download, RefreshCw, ShieldCheck, Shield, KeyRound } from "lucide-react";
+import { Clock, RefreshCw, KeyRound } from "lucide-react";
 import type { CaResponse } from "./App";
+import { PkiLifecycle } from "./PkiLifecycle";
 
 type Directory = { reachable: boolean; http_status?: number; response_time_ms?: number;
   response?: Record<string, unknown> };
@@ -21,68 +22,7 @@ function dateTime(value?: string) {
 export function CaView({ data, error, refresh }: {
   data: CaResponse | null; error: string | null; refresh: () => void;
 }) {
-  const [copyMessage, setCopyMessage] = useState<{ index: number; text: string } | null>(null);
-  async function copyFingerprint(index: number, fingerprint: string) {
-    try {
-      await navigator.clipboard.writeText(fingerprint);
-      setCopyMessage({ index, text: "Fingerabdruck kopiert." });
-    } catch {
-      setCopyMessage({ index, text: "Kopieren nicht möglich. Bitte den Fingerabdruck markieren und kopieren." });
-    }
-  }
-  return <div className="operations-view">
-    <div className="section-heading"><h2>Certificate Authority</h2>
-      <button className="secondary-button" onClick={refresh}><RefreshCw size={15} /> Aktualisieren</button>
-    </div>
-    {error && <div className="panel" role="alert">{error}</div>}
-    {!data && !error && <div className="panel">CA-Daten werden geladen …</div>}
-    {data && <>
-      <section className="panel compact-panel">
-        <div className="panel-title"><Activity /> Erreichbarkeit</div>
-        {[["Step-CA Health", data.health], ["ACME-Verzeichnis", data.acme]].map(([label, raw]) => {
-          const check = raw as CaResponse["health"];
-          return <div className="infra-row" key={String(label)}><span>{String(label)}</span>
-            <b className={check.reachable ? "ok" : "error"}>{check.reachable
-              ? `Online · HTTP ${check.http_status ?? "—"} · ${check.response_time_ms ?? "—"} ms`
-              : "Nicht erreichbar"}</b></div>;
-        })}
-        <small>Letzte Prüfung · {dateTime(data.checked_at)}</small>
-      </section>
-      <div className="operations-grid">
-        {[data.root_ca, data.intermediate_ca].map((cert, index) => <section className="panel compact-panel" key={cert.name}>
-          <div className="panel-title"><ShieldCheck /> {cert.name}</div>
-          <div className="infra-row"><span>Status</span><b className={cert.status === "valid" ? "ok" : "warning"}>{cert.status === "valid" ? "Gültig" : cert.status}</b></div>
-          <dl className="detail-list">
-            <dt>Inhaber</dt><dd>{cert.subject ?? "—"}</dd>
-            <dt>Aussteller</dt><dd>{cert.issuer ?? "—"}</dd>
-            <dt>Gültig ab</dt><dd>{dateTime(cert.not_before)}</dd>
-            <dt>Gültig bis</dt><dd>{dateTime(cert.not_after)}</dd>
-            <dt>Seriennummer</dt><dd><code>{cert.serial_number ?? "—"}</code></dd>
-            <dt>SHA-256-Fingerabdruck</dt><dd><code>{cert.sha256_fingerprint ?? "—"}</code></dd>
-            <dt>Signaturalgorithmus (OID)</dt><dd><code>{cert.signature_algorithm ?? "—"}</code></dd>
-          </dl>
-          {cert.sha256_fingerprint && <>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
-              <a className="secondary-button"
-                href={index === 0 ? "/api/ca/root-certificate" : "/api/ca/intermediate-certificate"}
-                download={index === 0 ? "root_ca.crt" : "intermediate_ca.crt"}>
-                <Download size={15} /> {index === 0 ? "Root CA" : "Intermediate CA"} herunterladen
-              </a>
-              <button type="button" className="secondary-button"
-                onClick={() => void copyFingerprint(index, cert.sha256_fingerprint!)}>
-                <Copy size={15} /> Fingerabdruck kopieren
-              </button>
-            </div>
-            <small>{index === 0
-              ? "Vor dem Vertrauen den SHA-256-Fingerabdruck auf dem Gerät prüfen."
-              : "Zwischenzertifikat für die Zertifikatskette oder die Fehlersuche."}</small>
-            <span role="status">{copyMessage?.index === index ? copyMessage.text : ""}</span>
-          </>}
-        </section>)}
-      </div>
-      <p className="view-note"><Shield size={16} /> Die Ansicht zeigt öffentliche CA-Daten. Änderungen an der CA erfolgen direkt in Step-CA.</p>
-    </>}
-  </div>;
+  return <PkiLifecycle ca={data} error={error} refresh={refresh} />;
 }
 
 export function AcmeView({ renew, busy, message, refreshSeconds, job }: {

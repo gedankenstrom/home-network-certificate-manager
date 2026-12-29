@@ -14,6 +14,12 @@ config/npm-credentials
 *.pem
 *.p12
 *.pfx
+*.crt
+*.cer
+*.csr
+*.age
+*.tar
+*.tar.gz
 ca/*.crt
 ca.json
 ca.json.backup-*
@@ -23,7 +29,9 @@ certs/*.cer
 .DS_Store
 __pycache__/
 *.py[cod]
+*.tsbuildinfo
 node_modules/
 dist/
 data/
 logs/
+/release-artifacts/
