@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Renew managed ACME certificates and install the host-agent certificate safely."""
 import email.utils
-import fcntl
 import grp
+import importlib.util
 import os
 from pathlib import Path
 import pwd
@@ -11,10 +11,49 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 DOMAIN = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 LIMIT = 1024 * 1024
+ACME_ERRORS = (
+    ("tls", ("certificate verify failed", "ssl certificate problem", "tls handshake", "bad certificate")),
+    ("dns", ("error add txt", "error removing txt", "dns problem", "dns api error")),
+    ("deployment", ("error deploy", "error installing", "reloadcmd error", "reload command failed")),
+    ("connection", ("connection refused", "connection timed out", "could not resolve host", "failed to connect")),
+    ("authorization", ("unauthorized", "invalid authorization", "invalid status", "challenge failed")),
+)
+ACME_HINTS = (
+    ("order", ("error creating new order", "cannot get new order for domain")),
+    ("signing", ("signing failed", "signing error", "a signing error occurred")),
+    ("account", ("cannot register account", "cannot find account id url", "account url is empty")),
+    ("authorization", ("cannot get new authz", "error getting authz", "invalid authorization")),
+    ("dns", ("error checking dns", "error add txt", "error removing txt")),
+    ("hook", ("error calling hook", "error encountered while running", "error encountered while deploying")),
+    ("key", ("error creating domain key", "error creating csr", "cannot create domain key")),
+    ("file", ("cannot find path", "cannot save", "cannot create temp file")),
+)
+
+
+def acme_failure_hint(output):
+    """Return a fixed diagnostic label without exposing client output."""
+    text = output.decode("utf-8", errors="replace").lower()
+    for label, patterns in ACME_HINTS:
+        if any(pattern in text for pattern in patterns):
+            return label
+    return "unclassified"
+
+
+def acme_error_category(output):
+    """Return only fixed labels. ACME output can contain credentials and commands."""
+    text = output.decode("utf-8", errors="replace").lower()
+    for label, patterns in ACME_ERRORS:
+        if any(pattern in text for pattern in patterns):
+            return label
+    return "unknown"
+SPEC = importlib.util.spec_from_file_location("maintenance_gate", Path(__file__).with_name("pki-maintenance-gate.py"))
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
 
 
 def run(args, **kwargs):
@@ -28,7 +67,33 @@ def needs_renewal(start, end, now):
     return end - now <= (end - start) / 3
 
 
-def worker(target=None):
+@contextmanager
+def migration_account_config(home, bundle, env):
+    """Keep acme.sh's saved CA_BUNDLE from overriding the migration bundle.
+
+    acme.sh sources account.conf after parsing --ca-bundle. Use a private
+    memory-backed copy so a crash cannot alter the normal renewal settings.
+    """
+    if not re.fullmatch(r"/etc/cert-manager/ca/pki-transition-[0-9a-f]{32}\.pem", bundle):
+        raise ValueError("Ungültiges Übergangsbundle")
+    fd = os.open(home / "account.conf", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise ValueError("Unsichere ACME-Kontokonfiguration")
+        contents = source.read(LIMIT + 1)
+    if not contents or len(contents) > LIMIT:
+        raise ValueError("Ungültige ACME-Kontokonfiguration")
+    contents = re.sub(rb"(?m)^CA_BUNDLE=.*(?:\n|$)", b"", contents)
+    with tempfile.TemporaryDirectory(prefix="hnc-acme-", dir="/dev/shm") as tmp:
+        config = Path(tmp) / "account.conf"
+        fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as target:
+            target.write(contents.rstrip(b"\n") + b"\nCA_BUNDLE='" + bundle.encode() + b"'\n")
+        yield dict(env, ACCOUNT_CONF_PATH=str(config))
+
+
+def worker(target=None, migration_id=None):
     if os.geteuid() != pwd.getpwnam("cert-manager").pw_uid:
         raise ValueError("ACME muss als cert-manager laufen")
     home = Path(os.environ["ACME_HOME"])
@@ -36,8 +101,8 @@ def worker(target=None):
     env = dict(os.environ, LE_WORKING_DIR=str(home), LE_CONFIG_HOME=str(home))
     failed = False
     found = False
-    with (home / ".management.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with gate.service_lock(home, os.geteuid(), os.getegid(), ".management.lock"):
+        gate.permit(target, migration_id)
         for directory in sorted(home.glob("*_ecc")):
             name = directory.name[:-4]
             if not DOMAIN.fullmatch(name) or not (directory / (name + ".conf")).is_file():
@@ -59,12 +124,19 @@ def worker(target=None):
                 pending.touch(mode=0o600, exist_ok=True)
                 bundle = os.environ.get("CA_BUNDLE", "")
                 ca_args = ["--ca-bundle", bundle] if bundle else []
-                result = subprocess.run(
-                    [acme, "--home", str(home), "--config-home", str(home), *ca_args,
-                     "--renew", "--force", "--ecc", "-d", name],
-                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=600)
+                command = [acme, "--home", str(home), "--config-home", str(home), *ca_args,
+                           "--renew", "--force", "--ecc", "-d", name]
+                if migration_id:
+                    with migration_account_config(home, bundle, env) as migration_env:
+                        result = subprocess.run(command, env=migration_env, stdout=subprocess.PIPE,
+                                                stderr=subprocess.STDOUT, timeout=600)
+                else:
+                    result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, timeout=600)
                 if result.returncode:
+                    print("ACME-Fehlerkategorie:", acme_error_category(result.stdout),
+                          "Exit:", result.returncode, flush=True)
+                    print("ACME-Diagnose:", acme_failure_hint(result.stdout), flush=True)
                     raise RuntimeError("ACME-Exit-Code " + str(result.returncode))
                 pending.unlink()
                 print("Erneuert:", name, flush=True)
@@ -116,7 +188,7 @@ def sync_agent():
         staged_key.write_bytes(key)
         staged_key.chmod(0o600)
         run(["openssl", "verify", "-purpose", "sslserver", "-verify_hostname", name,
-             "-CAfile", "/etc/cert-manager/ca/root_ca.crt", "-untrusted",
+             "-CAfile", os.environ.get("CA_BUNDLE") or "/etc/cert-manager/ca/root_ca.crt", "-untrusted",
              str(staged_cert), str(staged_cert)])
         cert_pub = run(["openssl", "x509", "-in", str(staged_cert), "-pubkey", "-noout"])
         key_pub = run(["openssl", "pkey", "-in", str(staged_key), "-passin", "pass:", "-pubout"])
@@ -141,19 +213,32 @@ def main():
         if not DOMAIN.fullmatch(sys.argv[3]):
             return 1
         return worker(sys.argv[3])
+    if len(sys.argv) == 6 and sys.argv[1:3] == ["--migration-worker", "--domain"] and sys.argv[4] == "--migration-id":
+        if not DOMAIN.fullmatch(sys.argv[3]) or not gate.HEX32.fullmatch(sys.argv[5]):
+            return 1
+        return worker(sys.argv[3], sys.argv[5])
     if sys.argv[1:] or os.geteuid() != 0:
         print("Als root ohne Argumente starten.", file=sys.stderr)
         return 1
     # ACME and its deployment hooks run only as the unprivileged service account.
-    result = subprocess.run(["runuser", "--preserve-environment", "-u", "cert-manager",
-                             "--", sys.executable, __file__, "--worker"],
-                            env=dict(os.environ, HOME="/var/lib/cert-manager"), timeout=3600)
-    try:
-        sync_agent()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        print("Agent-Zertifikat konnte nicht installiert werden.", file=sys.stderr)
-        return 1
-    return result.returncode
+    uid = pwd.getpwnam("cert-manager").pw_uid
+    gid = grp.getgrnam("cert-manager").gr_gid
+    with gate.service_lock(Path(os.environ["ACME_HOME"]), uid, gid):
+        if gate.read() is not None:
+            print("Erneuerung wegen PKI-Wartung ausgesetzt.", flush=True)
+            return 0
+        result = subprocess.run(["runuser", "--preserve-environment", "-u", "cert-manager",
+                                 "--", sys.executable, __file__, "--worker"],
+                                env=dict(os.environ, HOME="/var/lib/cert-manager"), timeout=3600)
+        if gate.read() is not None:
+            print("Agent-Aktualisierung wegen PKI-Wartung ausgesetzt.", flush=True)
+            return result.returncode
+        try:
+            sync_agent()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            print("Agent-Zertifikat konnte nicht installiert werden.", file=sys.stderr)
+            return 1
+        return result.returncode
 
 
 if __name__ == "__main__":

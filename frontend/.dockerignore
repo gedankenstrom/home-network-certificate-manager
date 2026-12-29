@@ -3,3 +3,17 @@
 node_modules/
 dist/
 coverage/
+**/.env*
+**/.npmrc
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.crt
+**/*.cer
+**/*.csr
+**/*.age
+**/*.tar
+**/*.tar.gz
+**/credentials*
+**/secrets*

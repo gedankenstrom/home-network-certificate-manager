@@ -2,7 +2,7 @@
 # in Portainer before deployment. Host services and secrets must already exist.
 services:
   backend:
-    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.6.3}
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-backend:${HNC_VERSION:-v0.7.0-rc.1}
     pull_policy: always
     restart: unless-stopped
     security_opt:
@@ -14,6 +14,7 @@ services:
       CA_TLS_HOST: ${CA_TLS_HOST:?Set CA_TLS_HOST}
       CA_PORT: ${CA_PORT:-9000}
       CA_ROOT_CERT_FILE: ${CA_ROOT_CERT_FILE:-root_ca.crt}
+      CA_TRUST_BUNDLE_FILE: /app/ca/${CA_TRUST_BUNDLE_FILENAME:-${CA_ROOT_CERT_FILE:-root_ca.crt}}
       CA_INTERMEDIATE_CERT_FILE: ${CA_INTERMEDIATE_CERT_FILE:-intermediate_ca.crt}
       NPM_HOST: ${NPM_HOST:-nginx-proxy-manager}
       NPM_PORT: ${NPM_PORT:-81}
@@ -27,7 +28,7 @@ services:
       NPM_PUBLIC_URL: ${NPM_PUBLIC_URL:-}
       TECHNITIUM_PUBLIC_URL: ${TECHNITIUM_PUBLIC_URL:-}
       HOST_AGENT_URL: ${HOST_AGENT_URL:?Set HOST_AGENT_URL}
-      HOST_AGENT_CA_FILE: /app/ca/${CA_ROOT_CERT_FILE:-root_ca.crt}
+      HOST_AGENT_CA_FILE: /app/ca/${CA_TRUST_BUNDLE_FILENAME:-${CA_ROOT_CERT_FILE:-root_ca.crt}}
       HOST_AGENT_TOKEN_FILE: /run/secrets/host-agent-token
       AUTH_USER_FILE: /run/hnc-auth/users.json
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
@@ -70,7 +71,7 @@ services:
       ca_dns: {}
 
   frontend:
-    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.6.3}
+    image: ghcr.io/gedankenstrom/home-network-certificate-manager-frontend:${HNC_VERSION:-v0.7.0-rc.1}
     pull_policy: always
     restart: unless-stopped
     security_opt:

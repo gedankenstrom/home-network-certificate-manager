@@ -4,7 +4,23 @@ Der Home Network Certificate Manager verwaltet TLS-Zertifikate für private
 Netze. Er beantragt sie über ACME bei Smallstep CA, nutzt Technitium DNS für
 die DNS-01-Prüfung und stellt sie in Nginx Proxy Manager (NPM) bereit.
 
+Der aktuelle Entwicklungskandidat ist **v0.7.0-rc.1**. Die
+[Release Notes](docs/release-notes-v0.7.0-rc.1.md) beschreiben den Umfang und
+die offenen Prüfungen. Weitere Änderungen stehen im [Änderungsverlauf](CHANGELOG.md).
+Die [Release-Prüfung](docs/release-reife-v0.7.0-rc.1.md) enthält Ergebnisse und
+offene Voraussetzungen für die Veröffentlichung.
+Bitte vor Einrichtung und Migration die [Sicherheitsinformationen](SECURITY.md)
+lesen.
+
 ## Funktionen
+
+Die CA-Ansicht prüft zusätzlich die Laufzeiten und Vertrauenskette der
+Root und Intermediate CA. Eine Migrationsvorschau und ein isoliertes
+Testlabor unterstützen die Vorbereitung. Details stehen im
+[CA-Lebenszyklus](docs/pki-lebenszyklus.md).
+Den geprüften Funktionsumfang und die offenen Arbeiten beschreibt die
+[PKI-Funktionsprüfung](docs/pki-funktionspruefung.md).
+Zur getrennten Signierung siehe [Offline-Ausstellung](docs/pki-offline-ausstellung.md).
 
 - Zertifikate für erlaubte DNS-Zonen über das Dashboard ausstellen, gezielt
   erneuern und löschen.
@@ -40,7 +56,7 @@ sudo apt install -y ca-certificates curl git python3 bash jq openssl \
 ### 1. Projekt installieren
 
 ```bash
-git clone https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.7.0-rc.1 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
@@ -69,6 +85,16 @@ Im Setup zwischen vorhandenen Diensten und einer Neuinstallation wählen.
   einen getrennten Dienst-Stack unter `/opt/hnc-services` ein. Vor dem Start
   prüft es unter anderem Port- und Netzkonflikte. NPM- und Technitium-
   Verwaltungsoberflächen bleiben standardmäßig auf dem Host erreichbar.
+
+Bei einer neuen Step-CA erzeugt deren Initialisierung zunächst einen
+Root-Schlüssel auf dem Host. Der Dienststart wird angehalten, solange dieser
+Schlüssel am vorgesehenen Pfad liegt. Sichere ihn samt benötigter Passphrase
+auf einem getrennten Offline-System, prüfe dort die Wiederherstellung und
+entferne erst danach die Host-Kopie. Anschließend das Setup mit
+`sudo /opt/cert-manager/bin/install-debian.sh --setup` fortsetzen und
+die Offline-Aufbewahrung bestätigen. Details stehen in der
+[Sicherheitsentscheidung](docs/pki-root-sicherheitsentscheidung.md).
+Host-Snapshots und Sicherungen können frühere Kopien enthalten.
 
 Bei einer Neuinstallation werden auf der gewählten LAN-Adresse die Ports
 53 (TCP/UDP), 80, 443 und 9000 (TCP) verwendet. Die Webverwaltung auf den
@@ -274,6 +300,11 @@ beibehalten und müssen bei Bedarf separat abgeglichen werden. Den Host-Agent
 nach der Prüfung neu starten. Anschließend `HNC_VERSION` auf denselben
 Release-Tag setzen und den Git-Stack mit **Pull and redeploy** aktualisieren.
 Ein Stack-Update ändert weder die CA-Konfiguration noch die externen Docker-Netze.
+
+## PKI-Lebenszyklus
+
+[PKI-Betrieb und Migration](docs/pki-betrieb-und-migration.md) beschreibt
+CA-Erneuerung, Sicherung, Dashboard-Freigabe und Rückweg.
 
 ## Lizenz
 

@@ -277,6 +277,22 @@ def ensure_hosts(zone):
         f.write("\n127.0.0.1 " + name + " # hnc-managed-ca\n")
 
 
+def confirm_root_custody(state):
+    """Do not start a new CA while its root signing key remains on the host."""
+    root_key = STACK / "step/secrets/root_ca_key"
+    if root_key.exists() or root_key.is_symlink():
+        raise ValueError(
+            "Der Root-Schlüssel liegt noch auf dem Host. Sichere ihn verschlüsselt "
+            "auf einem getrennten Offline-System, prüfe die Wiederherstellung und "
+            "entferne erst danach die Host-Kopie. Anschließend --resume verwenden."
+        )
+    if not state.get("root_custody_confirmed"):
+        if input("Offline-Sicherung geprüft und Host-Kopie entfernt? OFFLINE eingeben: ").strip() != "OFFLINE":
+            raise ValueError("Offline-Aufbewahrung der Root wurde nicht bestätigt.")
+        state["root_custody_confirmed"] = True
+        save_state(state)
+
+
 def provision(state, resume=False):
     if not resume:
         STACK.mkdir(mode=0o700)
@@ -312,6 +328,11 @@ def provision(state, resume=False):
              "--address", ":9000", "--provisioner", "admin",
              "--password-file", "/run/secrets/step-password",
              "--provisioner-password-file", "/run/secrets/step-password", "--acme"])
+    if not state.get("root_custody_confirmed"):
+        run([sys.executable, str(INSTALL / "bin/normalize-initial-step-intermediate.py"),
+             "--step-directory", str(STACK / "step"),
+             "--password-file", str(STACK / "secrets/step-password")])
+    confirm_root_custody(state)
     run([sys.executable, str(INSTALL / "bin/configure-step-ca-lifetime.py"),
          "--ca-config", str(ca_config), "--apply"])
     # The helper preserves the CA config owner and creates a protected backup.
@@ -386,6 +407,8 @@ def main():
     print("Ports 53, 80, 443 und 9000 werden auf der LAN-Adresse geöffnet.")
     print("Die DNS-Zone erhält A-Einträge für ns und step-ca.")
     print("Die Certificate-Manager-Konfiguration und Zugangsdaten werden gesetzt.")
+    print("Step erstellt bei der Ersteinrichtung vorübergehend einen Root-Schlüssel auf dem Host.")
+    print("Vor dem Dienststart muss eine geprüfte Offline-Sicherung vorliegen und die Host-Kopie entfernt sein.")
     if lan_admin:
         print("Web-Adminzugriff über HTTP ist im LAN mitlesbar. Nur in vertrauenswürdigem Netz verwenden.")
     print("Ein Eintrag für step-ca." + zone + " wird in /etc/hosts ergänzt.")

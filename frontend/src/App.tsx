@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ShieldCheck, LayoutDashboard, Award, Server, RefreshCw, Settings,
   Activity, Clock, LockKeyhole, AlertTriangle, CheckCircle2, XCircle, Trash2, Plus, ArrowLeft,
-  Globe, Network, ExternalLink, LogOut,
+  Globe, Network, ExternalLink, LogOut, ArrowRight,
 } from "lucide-react";
 import { AcmeView, CaView } from "./OperationsViews";
 import { AuthGate, type AuthSession } from "./Login";
 import { apiFetch } from "./api";
 import { JobProgress } from "./JobProgress";
+import { Overview } from "./Overview";
+import { PkiActivityNotice } from "./PkiActivityNotice";
 import { SystemView, SettingsView, readRefreshSeconds, saveRefreshSeconds } from "./SystemViews";
 
 type ApiStatus = {
@@ -159,8 +161,25 @@ export default function App() {
   return <AuthGate>{(session, logout) => <Dashboard session={session} logout={logout} />}</AuthGate>;
 }
 
+type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings";
+const pages: Page[] = ["dashboard", "certificates", "ca", "acme", "system", "settings"];
+function currentPage(): Page {
+  const hash = window.location.hash.slice(1) as Page;
+  return pages.includes(hash) ? hash : "dashboard";
+}
+
 function Dashboard({ session, logout }: { session: AuthSession; logout: () => Promise<void> }) {
-  const [page, setPage] = useState<"dashboard" | "certificates" | "ca" | "acme" | "system" | "settings">("dashboard");
+  const [page, setPage] = useState<Page>(currentPage);
+  useEffect(() => {
+    const changed = () => { setPage(currentPage()); setActionMessage(null); };
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  const navigate = (next: Page) => {
+    setPage(next); setActionMessage(null);
+    if (window.location.hash !== "#" + next) window.location.hash = next;
+    window.scrollTo({ top: 0 });
+  };
   const [refreshSeconds, setRefreshSeconds] = useState(readRefreshSeconds);
   const changeRefreshSeconds = (value: number) => {
     saveRefreshSeconds(value);
@@ -348,237 +367,40 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
         </div>
         <div className="nav-label">VERWALTUNG</div>
         <nav>
-          <a href="#dashboard" className={page === "dashboard" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("dashboard"); setActionMessage(null); }}><LayoutDashboard size={18} /> Dashboard</a>
-          <a href="#certificates" className={page === "certificates" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("certificates"); setActionMessage(null); }}><Award size={18} /> Zertifikate</a>
-          <a href="#ca" className={page === "ca" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("ca"); setActionMessage(null); }}><Server size={18} /> Certificate Authority</a>
-          <a href="#acme" className={page === "acme" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("acme"); setActionMessage(null); }}><RefreshCw size={18} /> ACME &amp; Erneuerung</a>
-          <a href="#system" className={page === "system" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("system"); setActionMessage(null); }}><Activity size={18} /> Systemstatus</a>
+          <a href="#dashboard" className={page === "dashboard" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("dashboard"); }}><LayoutDashboard size={18} /> Dashboard</a>
+          <a href="#certificates" className={page === "certificates" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("certificates"); }}><Award size={18} /> Zertifikate</a>
+          <a href="#ca" className={page === "ca" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("ca"); }}><Server size={18} /> Vertrauensstelle (CA)</a>
+          <a href="#acme" className={page === "acme" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("acme"); }}><RefreshCw size={18} /> Automatische Erneuerung</a>
+          <a href="#system" className={page === "system" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("system"); }}><Activity size={18} /> Systemstatus</a>
         </nav>
         <div className="sidebar-bottom">
-          <a href="#settings" className={page === "settings" ? "active" : ""} onClick={(event) => { event.preventDefault(); setPage("settings"); setActionMessage(null); }}><Settings size={18} /> Einstellungen</a>
+          <a href="#settings" className={page === "settings" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("settings"); }}><Settings size={18} /> Einstellungen</a>
           <div className="signed-in">
             <span className="account-avatar" aria-hidden="true">{session.username.slice(0, 2).toUpperCase()}</span>
             <div className="account-info"><span>Angemeldet als</span><strong title={session.username}>{session.username}</strong></div>
             <button type="button" title="Abmelden" aria-label="Abmelden" onClick={() => void logout()}><LogOut size={17} /></button>
           </div>
-          <div className="version">VERSION 0.6.3</div>
+          <div className="version">VERSION 0.7.0-rc.1</div>
         </div>
       </aside>
 
       <main className="main">
         <header>
           <div>
-            <div className="eyebrow">HOME NETWORK / PKI</div>
-            <h1>{{ dashboard: "Dashboard", certificates: "Zertifikate", ca: "Certificate Authority", acme: "ACME & Erneuerung", system: "Systemstatus", settings: "Einstellungen" }[page]}</h1>
-            <p>{{ dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Status und öffentliche Zertifikatsdaten deiner Smallstep CA.", acme: "ACME-Verbindung und automatische Zertifikatserneuerung überwachen.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
+            <div className="eyebrow">HOME NETWORK / ZERTIFIKATE</div>
+            <h1>{{ dashboard: "Dashboard", certificates: "Zertifikate", ca: "Vertrauensstelle (CA)", acme: "Automatische Erneuerung", system: "Systemstatus", settings: "Einstellungen" }[page]}</h1>
+            <p>{{ dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Vertrauensanker, Zwischenstelle und geplante Änderungen.", acme: "Prüfe, wann Dienstzertifikate automatisch erneuert werden.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
           </div>
           <div className="readonly"><LockKeyhole size={15} /> {page === "dashboard" ? "Monitoring" : "Verwaltung"}</div>
         </header>
 
+        <PkiActivityNotice open={() => navigate("ca")} />
+
         {page === "dashboard" ? (
           <>
-        <section className="welcome">
-          <div>
-            <div className="welcome-label">PRIVATE CERTIFICATE INFRASTRUCTURE</div>
-            <h2>Deine PKI auf einen Blick.</h2>
-            <p>Zentrale Überwachung von Zertifikaten, CA und automatischer Erneuerung.</p>
-          </div>
-          <ShieldCheck className="welcome-icon" size={76} />
-        </section>
-
-        {serviceLinks.length > 0 && (
-          <section className="service-links" aria-label="Dienstlinks">
-            <div className="section-heading"><h2>Dienste öffnen</h2></div>
-            <div className="service-link-grid">
-              {serviceLinks.map(link => (
-                <a key={link.name} href={link.url} target="_blank" rel="noopener noreferrer" className="service-link">
-                  <Globe size={17} />
-                  <span><strong>{link.name}</strong><small>{link.url}</small></span>
-                  <ExternalLink size={15} className="service-link-arrow" />
-                </a>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <div className="section-heading">
-          <h2>Übersicht</h2>
-          <span>{lastUpdated
-            ? `Letzte Aktualisierung: ${lastUpdated.toLocaleTimeString("de-DE")}`
-            : "Warte auf Datenerfassung"}</span>
-        </div>
-
-        <section className="stats">
-          <div className="stat">
-            <div className="stat-top"><span>Zertifikate</span><Award /></div>
-            <strong>{certificateData?.total ?? "—"}</strong>
-            <small>{loading ? "Daten werden geladen" : "Erkannte Zertifikate"}</small>
-          </div>
-          <div className="stat">
-            <div className="stat-top"><span>Gültig</span><CheckCircle2 /></div>
-            <strong>{certificateData?.valid ?? "—"}</strong>
-            <small>Ohne aktuellen Handlungsbedarf</small>
-          </div>
-          <div className="stat">
-            <div className="stat-top"><span>Warnungen / kritisch</span><AlertTriangle /></div>
-            <strong>{certificateData
-              ? certificateData.warning + certificateData.critical + certificateData.expired
-              : "—"}</strong>
-            <small>{certificateData
-              ? `${certificateData.warning} Warnung · ${certificateData.critical} kritisch · ${certificateData.expired} abgelaufen`
-              : "Ablaufstatus wird geprüft"}</small>
-          </div>
-          <div className="stat">
-            <div className="stat-top"><span>Systemstatus</span><Activity /></div>
-            <strong className={api ? "online" : ""}>{api ? "Online" : "Prüfung"}</strong>
-            <small>{api ? "Backend erreichbar" : "Backend-Verbindung prüfen"}</small>
-          </div>
-        </section>
-
-        {loadError && (
-          <div className="panel" role="alert" style={{ marginBottom: 20 }}>
-            <div className="panel-title"><XCircle /> Verbindungsproblem</div>
-            <p>{loadError}</p>
-          </div>
-        )}
-
-        <section className="lower-grid">
-          <div className="panel">
-            <div className="panel-title"><ShieldCheck /> Smallstep Certificate Authority</div>
-            {caLoadError ? (
-              <div className="empty" role="alert">
-                <XCircle size={27} />
-                <strong>CA-Daten nicht verfügbar</strong>
-                <span>{caLoadError}</span>
-              </div>
-            ) : !caData ? (
-              <div className="empty">
-                <Clock size={27} />
-                <strong>CA-Daten werden geladen</strong>
-                <span>Smallstep und ACME werden geprüft.</span>
-              </div>
-            ) : (
-              <>
-                <div className="infra-row">
-                  <span>Gesamtstatus</span>
-                  <b className={caStatusClass(caData.status)}>{caStatusLabel(caData.status)}</b>
-                </div>
-                <div className="infra-row">
-                  <span>CA Health</span>
-                  <b className={caData.health.reachable ? "ok" : "error"}>
-                    {caData.health.reachable
-                      ? `Online · ${caData.health.response_time_ms ?? "—"} ms`
-                      : "Nicht erreichbar"}
-                  </b>
-                </div>
-                <div className="infra-row">
-                  <span>ACME-Verzeichnis</span>
-                  <b className={caData.acme.reachable ? "ok" : "error"}>
-                    {caData.acme.reachable
-                      ? `Erreichbar · HTTP ${caData.acme.http_status ?? "—"}`
-                      : "Nicht erreichbar"}
-                  </b>
-                </div>
-                {[caData.root_ca, caData.intermediate_ca].map((cert) => (
-                  <div className="infra-row" key={cert.name}
-                    style={{ alignItems: "flex-start", gap: 12, paddingTop: 12, paddingBottom: 12 }}>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <strong style={{ display: "block" }}>{cert.name}</strong>
-                      <small style={{ display: "block", marginTop: 4 }}>
-                        Ablauf: {formatDate(cert.not_after)}
-                        {typeof cert.days_remaining === "number"
-                          ? ` · noch ${cert.days_remaining.toLocaleString("de-DE")} Tage`
-                          : ""}
-                      </small>
-                    </div>
-                    <b className={statusClass(cert.status)} style={{ whiteSpace: "nowrap" }}>
-                      {caCertificateStatusLabel(cert.status)}
-                    </b>
-                  </div>
-                ))}
-                <small style={{ display: "block", marginTop: 14, opacity: 0.7 }}>
-                  Letzte Prüfung: {formatDate(caData.checked_at)} · {new Date(caData.checked_at).toLocaleTimeString("de-DE")}
-                </small>
-              </>
-            )}
-          </div>
-
-          <div className="panel">
-            <div className="panel-title"><Award /> Zertifikatsübersicht</div>
-            {loading && !certificateData ? (
-              <div className="empty"><Clock size={27} /><strong>Zertifikatsdaten werden geladen</strong><span>Die API wird abgefragt.</span></div>
-            ) : certificates.length === 0 ? (
-              <div className="empty"><Clock size={27} /><strong>Keine Zertifikate gefunden</strong><span>Bitte Backend und Zertifikatsverzeichnis prüfen.</span></div>
-            ) : (
-              <div style={{ maxHeight: 520, overflowY: "auto" }}>
-                {certificates.map((cert) => (
-                  <div className="infra-row" key={cert.domain}
-                    style={{ alignItems: "flex-start", gap: 12, paddingTop: 12, paddingBottom: 12 }}>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <strong style={{ display: "block", overflowWrap: "anywhere" }}>{cert.domain}</strong>
-                      <small style={{ display: "block", marginTop: 4 }}>
-                        Ablauf: {formatDate(cert.not_after)}
-                        {typeof cert.days_remaining === "number" ? ` · noch ${cert.days_remaining} Tage` : ""}
-                      </small>
-                      <small style={{ display: "block", marginTop: 3, opacity: 0.75 }}>
-                        Aussteller: {cert.issuer ?? "Unbekannt"}
-                      </small>
-                    </div>
-                    <b className={statusClass(cert.status)} style={{ whiteSpace: "nowrap" }}>
-                      {statusLabel(cert.status)}
-                    </b>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="panel">
-            <div className="panel-title"><Server /> Infrastruktur</div>
-            <div className="infra-row"><span>FastAPI Backend</span><b className={api ? "ok" : ""}>{api ? "Verbunden" : "Nicht erreichbar"}</b></div>
-            <div className="infra-row">
-              <span>Smallstep CA</span>
-              <b className={caStatusClass(caData?.status)}>
-                {caData ? caStatusLabel(caData.status) : caLoadError ? "Fehler" : "Prüfung"}
-              </b>
-            </div>
-            <div className="infra-row"><span>Nginx Proxy Manager</span>
-              <b className={infrastructureData?.nginx_proxy_manager.reachable ? "ok" : infrastructureData ? "error" : ""}>
-                {infrastructureData ? infrastructureData.nginx_proxy_manager.reachable
-                  ? `Online · HTTP ${infrastructureData.nginx_proxy_manager.http_status ?? "—"}` : "Nicht erreichbar" : "Prüfung"}
-              </b></div>
-            <div className="infra-row"><span>Technitium DNS</span>
-              <b className={infrastructureData?.technitium_dns.reachable ? "ok" : infrastructureData ? "error" : ""}>
-                {infrastructureData ? infrastructureData.technitium_dns.reachable
-                  ? `Online · ${infrastructureData.technitium_dns.response_time_ms ?? "—"} ms` : "Nicht erreichbar" : "Prüfung"}
-              </b></div>
-            <div className="infra-row"><span>Technitium Webinterface</span>
-              <b className={infrastructureData?.technitium_web.reachable ? "ok" : infrastructureData ? "error" : ""}>
-                {infrastructureData ? infrastructureData.technitium_web.reachable
-                  ? `Online · HTTP ${infrastructureData.technitium_web.http_status ?? "—"}` : "Nicht erreichbar" : "Prüfung"}
-              </b></div>
-            <div className="infra-row">
-              <span>Zertifikatsdateien</span>
-              <b className={certificateData && certificateData.errors === 0 ? "ok" : ""}>
-                {certificateData ? `${certificateData.total - certificateData.errors}/${certificateData.total} OK` : "Prüfung"}
-              </b>
-            </div>
-            {certificateData && certificateData.errors > 0 && (
-              <div className="infra-row"><span>Lesefehler</span><b className="error">{certificateData.errors}</b></div>
-            )}
-            <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 8 }}>
-              <button type="button" onClick={() => void loadData()} style={{
-                display: "inline-flex", alignItems: "center", gap: 8,
-                border: "1px solid rgba(255,255,255,.16)", borderRadius: 8,
-                padding: "9px 12px", background: "transparent", color: "inherit", cursor: "pointer",
-              }}>
-                <RefreshCw size={15} /> Jetzt aktualisieren
-              </button>
-                <small>Automatisch alle {refreshSeconds} Sekunden</small>
-            </div>
-          </div>
-        </section>
-
+        <Overview certificates={certificateData} ca={caData} caError={caLoadError}
+          infrastructure={infrastructureData} error={loadError} loading={loading}
+          updated={lastUpdated} navigate={navigate} refresh={() => void loadData()} />
           </>
         ) : page === "ca" ? (
           <CaView data={caData} error={caLoadError} refresh={() => void loadData()} />
@@ -597,7 +419,8 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
               <span>{certificateData?.total ?? 0} erkannte Zertifikate</span>
             </div>
 
-            <section className="panel certificate-form-panel">
+            <details className="panel compact-panel certificate-create"><summary><Plus size={17} /> Neues Zertifikat ausstellen</summary>
+            <section className="certificate-form-panel">
               <div className="issue-guide">
                 <div className="issue-heading">
                   <div className="issue-icon"><Award size={22} /></div>
@@ -617,10 +440,12 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
                   <div className="prerequisite-card">
                     <div className="prerequisite-title"><Network size={17} /> Technitium DNS</div>
                     <p>Die passende Zone unter <b>Zones</b> anlegen. Für den Hostzugriff einen A- oder AAAA-Eintrag mit der passenden IP-Adresse setzen.</p>
+                    {serviceLinks.find(link => link.name === "Technitium DNS") && <a className="prerequisite-link" href={serviceLinks.find(link => link.name === "Technitium DNS")!.url} target="_blank" rel="noopener noreferrer">Technitium DNS öffnen <ArrowRight size={14} /></a>}
                   </div>
                   <div className="prerequisite-card">
                     <div className="prerequisite-title"><Server size={17} /> Nginx Proxy Manager</div>
                     <p>Vor der Ausstellung einen Proxy Host mit genau diesem Hostnamen anlegen.</p>
+                    {serviceLinks.find(link => link.name === "Nginx Proxy Manager") && <a className="prerequisite-link" href={serviceLinks.find(link => link.name === "Nginx Proxy Manager")!.url} target="_blank" rel="noopener noreferrer">Nginx Proxy Manager öffnen <ArrowRight size={14} /></a>}
                   </div>
                 </div>
                 <div className="issue-auto-note">
@@ -639,6 +464,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
                 </button>
               </form>
             </section>
+            </details>
 
             {currentJob && <JobProgress job={currentJob} />}
 
@@ -651,6 +477,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
 
             <section className="panel certificate-list-panel">
               <div className="panel-title"><Award /> Vorhandene Zertifikate</div>
+              <p className="section-description">Diese Zertifikate sichern einzelne Hostnamen. Die Erneuerung läuft normalerweise automatisch.</p>
               {loading && !certificateData ? (
                 <div className="empty"><Clock size={27} /><strong>Zertifikate werden geladen</strong></div>
               ) : certificates.length === 0 ? (
@@ -664,6 +491,10 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
                         <small style={{ display: "block", marginTop: 4, opacity: .75 }}>Ablauf: {formatDate(cert.not_after)}{typeof cert.days_remaining === "number" ? ` · noch ${cert.days_remaining} Tage` : ""}</small>
                       </div>
                       <b className={`certificate-status ${statusClass(cert.status)}`}>{statusLabel(cert.status)}</b>
+                      <button className="secondary-button" disabled={renewBusy || issueBusy || deleteBusy}
+                        onClick={() => { if (window.confirm(`Zertifikat für ${cert.domain} jetzt neu ausstellen und in NPM bereitstellen?`)) void renewCertificate(cert.domain); }}>
+                        <RefreshCw size={15} /> Erneuern
+                      </button>
                       <button type="button" onClick={() => { setDeleteDomain(cert.domain); setDeleteConfirmation(""); }} style={{ display: "inline-flex", alignItems: "center", gap: 7, border: "1px solid rgba(239,68,68,.45)", borderRadius: 8, padding: "8px 11px", background: "transparent", color: "#ef7777", cursor: "pointer" }}>
                         <Trash2 size={15} /> Löschen
                       </button>
@@ -699,7 +530,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
           </div>
         )}
 
-        <footer>Home Network Certificate Manager <span>·</span> Internal PKI Monitoring</footer>
+        <footer>Home Network Certificate Manager</footer>
       </main>
     </div>
   );

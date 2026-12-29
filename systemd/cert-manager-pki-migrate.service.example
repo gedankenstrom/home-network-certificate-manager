@@ -1,0 +1,11 @@
+[Unit]
+Description=Certificate Manager approved PKI migration
+After=docker.service network-online.target cert-manager-pki-recovery.service
+Requires=docker.service
+OnFailure=cert-manager-pki-recovery.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-host-execute.py execute-request
+TimeoutStartSec=24h

@@ -34,6 +34,7 @@ fi
 # Serialize ACME changes with scheduled renewals and deletions.
 exec 9>"$ACME_HOME/.management.lock"
 flock -x 9
+python3 "$PROJECT_DIR/bin/pki-maintenance-gate.py" --check-normal
 
 for FILE in "$TOKEN_FILE" "$ACME" "$DEPLOY"; do
     [[ -s "$FILE" ]] || {

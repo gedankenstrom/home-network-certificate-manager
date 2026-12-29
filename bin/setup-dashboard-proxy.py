@@ -192,7 +192,8 @@ def ensure_proxy(config, state):
 
 
 def verify_https(state):
-    context = ssl.create_default_context(cafile=str(ROOT_CA))
+    bundle = values(NPM_ENV).get("CA_BUNDLE") or str(ROOT_CA)
+    context = ssl.create_default_context(cafile=bundle)
     for attempt in range(30):
         try:
             with socket.create_connection((state["address"], state["port"]), timeout=5) as raw:

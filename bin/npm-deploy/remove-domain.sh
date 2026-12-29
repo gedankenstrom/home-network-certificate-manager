@@ -29,6 +29,7 @@ python3 "$PROJECT_DIR/backend/domain_policy.py" "$DOMAIN" \
 [[ "$EUID" -ne 0 ]] || fail "Bitte als unprivilegierten Benutzer ausführen, nicht mit root."
 exec 9>"$ACME_HOME/.management.lock"
 flock -x 9
+python3 "$PROJECT_DIR/bin/pki-maintenance-gate.py" --check-normal
 [[ -x "$ACME" ]] || fail "acme.sh nicht gefunden: $ACME"
 [[ -s "$TOKEN_FILE" ]] || fail "NPM-API-Token fehlt: $TOKEN_FILE"
 command -v curl >/dev/null || fail "curl fehlt."

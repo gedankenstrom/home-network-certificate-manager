@@ -35,7 +35,7 @@ def main():
         private_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                        serialization.NoEncryption())
         ca_file = Path(tmp) / "root_ca.crt"
-        ca_file.write_bytes(public_pem + private_pem)
+        ca_file.write_bytes(public_pem)
         intermediate_key = ec.generate_private_key(ec.SECP256R1())
         intermediate_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test Intermediate CA")])
         intermediate = (x509.CertificateBuilder().subject_name(intermediate_name).issuer_name(name)
@@ -45,8 +45,7 @@ def main():
                         .sign(key, hashes.SHA256()))
         intermediate_pem = intermediate.public_bytes(serialization.Encoding.PEM)
         intermediate_file = Path(tmp) / "intermediate_ca.crt"
-        intermediate_file.write_bytes(intermediate_pem + intermediate_key.private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        intermediate_file.write_bytes(intermediate_pem)
         env = dict(os.environ, AUTH_USER_FILE=str(store), AUTH_COOKIE_SECURE="false",
                    CA_DIR=tmp, CA_ROOT_CERT_FILE="root_ca.crt", CA_INTERMEDIATE_CERT_FILE="intermediate_ca.crt")
         process = subprocess.Popen(["python", "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
@@ -85,6 +84,8 @@ def main():
             else:
                 raise RuntimeError("Backend nicht gestartet")
             assert request("/api/settings")[0] == 401
+            assert request("/api/pki/lifecycle")[0] == 401
+            assert request("/api/pki/plan", {"root": "", "intermediate": ""})[0] == 401
             assert download()[0] == 401
             assert download("intermediate")[0] == 401
             assert request("/api/auth/login", {"username": "smoke", "password": "wrong"})[0] == 401
@@ -96,7 +97,7 @@ def main():
             assert "attachment" in headers["Content-Disposition"]
             code, body, headers = download("intermediate")
             assert code == 200 and body == intermediate_pem and b"PRIVATE KEY" not in body
-            assert 'filename="intermediate_ca.crt"' in headers["Content-Disposition"]
+            assert 'filename="intermediate-ca.crt"' in headers["Content-Disposition"]
             intermediate_file.write_bytes(public_pem)
             assert download("intermediate")[0] == 503
             intermediate_file.write_bytes(private_pem)
@@ -104,6 +105,16 @@ def main():
             ca_file.write_bytes(private_pem)
             assert download()[0] == 503
             ca_file.write_bytes(public_pem)
+            intermediate_file.write_bytes(intermediate_pem)
+            code, lifecycle, _ = request("/api/pki/lifecycle")
+            assert code == 200 and lifecycle["chain_valid"] is True
+            pair = {"root": public_pem.decode(), "intermediate": intermediate_pem.decode()}
+            assert request("/api/pki/plan", pair)[0] == 403
+            code, plan, _ = request("/api/pki/plan", pair, session["csrf"])
+            assert code == 200 and plan["root_changed"] is False
+            assert plan["automatic_production_migration"] is False
+            invalid = {"root": private_pem.decode(), "intermediate": intermediate_pem.decode()}
+            assert request("/api/pki/plan", invalid, session["csrf"])[0] == 400
             assert request("/api/auth/logout", {})[0] == 403
             assert request("/api/auth/logout", {}, session["csrf"])[0] == 200
             assert request("/api/settings")[0] == 401
