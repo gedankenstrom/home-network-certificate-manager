@@ -2,6 +2,8 @@
 
 Der Home Network Certificate Manager verwaltet HTTPS-Zertifikate für private Netze. Er beantragt Zertifikate über ACME bei Smallstep CA, führt die DNS-01-Prüfung mit Technitium DNS durch und stellt die Zertifikate in Nginx Proxy Manager bereit.
 
+![Dashboard mit Übersicht der Dienstzertifikate, Vertrauensstelle und automatischen Erneuerung](docs/images/dashboard.png)
+
 ## Funktionen
 
 - Host-Zertifikate im Dashboard ausstellen, erneuern und entfernen
