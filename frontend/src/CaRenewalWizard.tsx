@@ -300,8 +300,9 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
       set(text);
     } catch { setError("Bitte genau ein öffentliches PEM-Zertifikat pro Datei auswählen. Schlüsseldateien und Zertifikatspakete werden nicht angenommen."); }
   }
-  async function validate(proposedRoot = root, proposedIntermediate = intermediate) {
+  async function validate(proposedRoot = root, proposedIntermediate = intermediate, stayOnBackup = false) {
     setBusy(true); setError("");
+    if (stayOnBackup) setReadiness(null);
     try {
       const p = await request<Plan>("plan", { root: proposedRoot, intermediate: proposedIntermediate });
       if (mode === "intermediate" && p.root_changed) throw Error();
@@ -310,7 +311,7 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
       const live = await request<Lifecycle>("lifecycle");
       setPrevious({ root: live.root?.fingerprint ?? "", intermediate: live.intermediate?.fingerprint ?? "" });
       setProposed({ root: p.proposed.root.fingerprint, intermediate: p.proposed.intermediate.fingerprint });
-      setPlan(p); setReadiness(r); setStep(2);
+      setPlan(p); setReadiness(r); setStep(stayOnBackup ? 3 : 2);
     } catch (e) { setError(explain(e, "Die CA-Kette konnte nicht geprüft werden.")); }
     finally { setBusy(false); }
   }
@@ -573,7 +574,7 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
           if (step === 0) {
             setPreflight(null); void begin();
           } else if (mode === "full" && !rootRenewal && plan && publicPem(root) && publicPem(intermediate)) {
-            setStep(2); void validate();
+            void validate(root, intermediate, true);
           }
         }}/>}
       {step === 3 && !refreshBaseline && <>
@@ -582,14 +583,16 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
           <LoaderCircle className="renewal-spin" size={18} aria-hidden="true"/> <strong>Der Host prüft die Sicherung und bereitet den Plan vor.</strong>
           <p>Der Status wird automatisch erneut geprüft, falls die Verbindung unterbrochen wird. Bitte keinen zweiten Auftrag starten.</p>
         </div>}
-        {!planPending && <>
+        {!planPending && busy && <p role="status">Zertifikate und Voraussetzungen werden erneut geprüft …</p>}
+        {!planPending && !busy && <>
+        {!ready && <button className="secondary-button" onClick={() => void validate(root, intermediate, true)}>Voraussetzungen erneut prüfen</button>}
         <p>Vor der Umstellung muss eine geprüfte, verschlüsselte Sicherung vorliegen. Der Host prüft den Sicherungsnachweis, den passenden Intermediate-Schlüssel und den Rückweg. Dabei werden noch keine Dienste umgestellt.</p>
         <p>Die Sicherung wird auf dem geschützten Host erstellt und auf dem getrennten Prüfsystem bestätigt. Fehlt sie, muss die Administration sie dort bereitstellen.</p>
         <p>Das Vorbereiten ersetzt einen vorhandenen Plan und hebt dessen Freigabe auf. Es stellt keine Dienste um.</p>
         {!baselineUpdated && <p>Wurde die Root seit der letzten Sicherung erneuert, muss zuerst die Ausgangssicherung aktualisiert werden.</p>}
         <button className="secondary-button" disabled={busy} onClick={() => { setError(""); setRefreshBaseline(true); }}>{baselineUpdated ? "Ausgangssicherung erneut aktualisieren" : "Ausgangssicherung aktualisieren"}</button>
         <label className="ca-ack"><input type="checkbox" checked={replacePlan} onChange={e => setReplacePlan(e.target.checked)} /> Vorhandenen Plan ersetzen und seine Freigabe aufheben</label>
-        {next("Sicherung prüfen und Plan vorbereiten", () => void prepare(), !replacePlan)}
+        {next("Sicherung prüfen und Plan vorbereiten", () => void prepare(), !replacePlan || !ready)}
         </>}
       </>}
       {step === 4 && <>

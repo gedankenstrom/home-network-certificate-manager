@@ -238,6 +238,10 @@ def main():
                     expect(page.get_by_role("heading", name="Root-CA verlängern")).to_be_visible()
                     page.get_by_role("link", name="Vertrauensstelle (CA)").click()
                     expect(page.get_by_role("heading", name="Was möchtest du tun?")).to_be_visible()
+                    page.get_by_role("button", name="Zertifikatsinfrastruktur überprüfen").click()
+                    page.get_by_role("button", name="Prüfung starten").click()
+                    page.get_by_role("button", name="Fertig", exact=True).click()
+                    expect(page.get_by_role("button", name="Gespeicherten Assistenten fortsetzen")).to_be_visible()
                     page.get_by_role("link", name="Dashboard", exact=True).click()
                     page.get_by_role("link", name="Vertrauensstelle (CA)").click()
                     expect(page.get_by_role("heading", name="Was möchtest du tun?")).to_be_visible()
@@ -272,6 +276,11 @@ def main():
                     with page.expect_download() as backup_download:
                         page.get_by_role("link", name="Sicherung herunterladen").click()
                     assert backup_download.value.suggested_filename == "hnc-pki-snapshot.tar.age"
+                    page.get_by_label("Sicherung heruntergeladen").click()
+                    page.reload()
+                    expect(page.get_by_label("Prüfnachweis auswählen")).to_be_visible()
+                    assert state["calls"].count(("POST", "/api/pki/wizard-backup-start")) == 1
+                    page.get_by_role("button", name="Zurück zum Download").click()
                     page.get_by_label("Sicherung heruntergeladen").click()
                     receipt = dict(record=dict(version=1, check="age-manifest", archive_sha256="a"*64,
                         root_sha256="A"*64, file_count=1, verified_at=123), signature="YWJj")
@@ -317,6 +326,18 @@ def main():
                         page.get_by_role("button", name="Neue Root herunterladen").click()
                     assert Path(root_download.value.path()).read_text() == pem["new_root"]
                     page.get_by_role("button", name="Zur Sicherung").click()
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
+                    page.get_by_role("button", name="Ausgangssicherung erneut aktualisieren").click()
+                    page.get_by_label("Ich bestätige das kurze Anhalten der Dienste.").check()
+                    page.get_by_role("button", name="Neue Sicherung erstellen").click()
+                    page.get_by_label("Sicherung heruntergeladen").click()
+                    page.get_by_label("Prüfnachweis auswählen").set_input_files(
+                        dict(name="dashboard-nachweis.json", mimeType="application/json", buffer=json.dumps(bundle).encode()))
+                    page.get_by_label("Alten Plan ersetzen und seine Freigabe aufheben", exact=False).check()
+                    page.get_by_role("button", name="Ausgangssicherung übernehmen").click()
+                    expect(page.get_by_role("heading", name="Sicherung und Rückweg")).to_be_visible()
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
+                    expect(page.get_by_label("Vorhandenen Plan ersetzen und seine Freigabe aufheben")).not_to_be_checked()
                     page.get_by_label("Vorhandenen Plan ersetzen und seine Freigabe aufheben").check()
                     page.get_by_role("button", name="Sicherung prüfen und Plan vorbereiten").click()
                     expect(page.get_by_role("button", name="Erneuerung starten")).to_be_disabled()

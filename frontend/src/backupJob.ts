@@ -3,7 +3,7 @@
 // makes a retry safe even when the response was lost.
 export type BackupJob = { phase: string; recipient?: string; archive_sha256?: string;
   request_id?: string; services_restored?: boolean; detail?: string };
-type Pending = { id: string; recipient: string; accepted?: boolean };
+type Pending = { id: string; recipient: string; accepted?: boolean; downloadedFor?: string };
 type Flow = "setup" | "baseline";
 const key = (flow: Flow) => "hnc-backup-request-" + flow;
 export const isBackupRunning = (phase?: string) =>
@@ -42,6 +42,12 @@ export async function recoverBackup(flow: Flow, job: BackupJob): Promise<{ job: 
   // A new VM may use the same origin. Never replay a stored request on page load.
   // An explicit retry with the same recipient still reuses the uncertain ID.
   return { job: { phase: "idle" }, rejected: true };
+}
+export function rememberDownload(id: string, digest?: string) {
+  const p = pendingBackup("baseline");
+  if (p?.id !== id) return;
+  try { localStorage.setItem(key("baseline"), JSON.stringify({ ...p, downloadedFor: digest })); }
+  catch { /* Continue in this tab without storage. */ }
 }
 export function finishBackup(flow: Flow, id: string) {
   try {

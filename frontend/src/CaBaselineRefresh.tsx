@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "./api";
 import { DownloadHint } from "./DownloadHint";
 import { validatePublicFile } from "./publicFiles";
-import { acceptBackup, backupMessage, backupRequest, finishBackup, flowBackup, pendingBackup, recoverBackup, type BackupJob } from "./backupJob";
+import { acceptBackup, backupMessage, backupRequest, finishBackup, flowBackup, pendingBackup, rememberDownload, recoverBackup, type BackupJob } from "./backupJob";
 
 type Backup = BackupJob;
 const running = (phase: string) => ["queued", "checking", "stopping", "copying", "restarting", "encrypting", "verifying"].includes(phase);
@@ -30,7 +30,13 @@ export function CaBaselineRefresh({ onRefreshed, onCancel, prerequisite }: { pre
     return () => controller.abort();
   }, [lookup]);
   const [confirm, setConfirm] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [downloadedFor, setDownloadedFor] = useState(() => pendingBackup("baseline")?.downloadedFor);
+  const saved = !!downloadedFor && downloadedFor === backup.archive_sha256;
+  function setSaved(value: boolean) {
+    const digest = value ? backup.archive_sha256 : undefined;
+    setDownloadedFor(digest); rememberDownload(jobId, digest);
+  }
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [jobId, setJobId] = useState(() => pendingBackup("baseline")?.id ?? "");
   const [changingKey, setChangingKey] = useState(false);
   const [bundle, setBundle] = useState<{ receipt: string; public_key: string } | null>(null);
@@ -48,7 +54,7 @@ export function CaBaselineRefresh({ onRefreshed, onCancel, prerequisite }: { pre
         const recovered = await recoverBackup("baseline", await r.json() as Backup);
         const value = flowBackup("baseline", recovered.job);
         if (cancelled) return;
-        setBackup(value);
+        setBackup(value); setStatusLoaded(true);
         setError(old => recovered.rejected ? "Der Auftrag ist auf diesem Host nicht bestätigt. Bitte vor einem erneuten Start den Schlüssel prüfen." :
           old === "Verbindung unterbrochen. Der Status wird erneut geprüft." ? "" : old);
       } catch {
@@ -127,7 +133,8 @@ export function CaBaselineRefresh({ onRefreshed, onCancel, prerequisite }: { pre
       <p role="alert">Der geprüfte Sicherungsschlüssel konnte nicht abgefragt werden.</p>
       <button className="secondary-button" onClick={() => setLookup(n => n + 1)}>Erneut prüfen</button>
     </> : <p role="status">Sicherungsschlüssel wird geladen …</p>)}
-    {verified !== null && !matching && !running(backup.phase) && !(backup.phase === "failed" && backup.services_restored === false) && <>
+    {verified !== null && !statusLoaded && !error && <p role="status">Sicherungsstatus wird geprüft …</p>}
+    {verified !== null && statusLoaded && !matching && !running(backup.phase) && !(backup.phase === "failed" && backup.services_restored === false) && <>
       <p>Nach dem Root-Wechsel braucht der Plan eine Sicherung der jetzt aktiven Root.</p>
       {verified && !changingKey && recipient === verified ? <>
         <p>Die neue Sicherung verwendet den Schlüssel der zuletzt geprüften Ausgangssicherung.</p>
@@ -170,11 +177,12 @@ export function CaBaselineRefresh({ onRefreshed, onCancel, prerequisite }: { pre
       <label className="ca-ack"><input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)}/> Sicherung heruntergeladen</label>
     </>}
     {matching && saved && !bundle && <>
-      <p>Prüfe die Sicherung auf deinem getrennten Rechner mit den bisherigen Schlüsseln.</p>
+      <p>Prüfe die Sicherung auf deinem getrennten Rechner. Falls du den Nachweis bereits erstellt hast, wähle ihn unten direkt aus.</p>
+      <button className="text-button" onClick={() => setSaved(false)}>Zurück zum Download</button>
       <a className="secondary-button" href="/hnc-pruefung.pyz" download="hnc-pruefung.pyz">Prüfwerkzeug herunterladen</a>
       <DownloadHint kind="necessary" location="Downloads auf deinem Prüfrechner." next="Verwende das aktuelle Prüfwerkzeug. Passe bei nummerierten Downloads den Dateinamen des Werkzeugs im Befehl an."/>
       <label className="setup-field">Betriebssystem
-        <select value={platform} onChange={e => setPlatform(e.target.value as typeof platform)}>
+        <select value={platform} onChange={e => { setPlatform(e.target.value as typeof platform); setCopied(false); }}>
           <option>macOS</option><option>Windows</option><option>Linux</option>
         </select></label>
       {platform === "Windows" && <p>In PowerShell ausführen. Ubuntu unter WSL und die Prüfprogramme müssen vorbereitet sein.</p>}
@@ -188,6 +196,7 @@ export function CaBaselineRefresh({ onRefreshed, onCancel, prerequisite }: { pre
         <input type="file" accept=".json,application/json" onChange={e => void select(e.target.files?.[0])}/></label>
       <p>Nur dashboard-nachweis.json hochladen. Der Host prüft die Signatur mit dem bisher hinterlegten Prüfschlüssel.</p>
       {bundle && <>
+        <p role="status">Der Nachweis passt zur Sicherung. Der Host prüft die Signatur bei der Übernahme.</p>
         <label className="ca-ack"><input type="checkbox" checked={confirm} onChange={e => setConfirm(e.target.checked)}/>
           Alten Plan ersetzen und seine Freigabe aufheben. Die laufende CA bleibt unverändert.</label>
         <button className="primary-button" disabled={!confirm || busy} onClick={() => void apply()}>{busy ? "Nachweis wird geprüft …" : "Ausgangssicherung übernehmen"}</button>
