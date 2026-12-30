@@ -17,9 +17,14 @@ class FinishSetupTests(unittest.TestCase):
             {"NPM_IDENTITY": "test-user", "NPM_SECRET": "fake-password"},
             {"TECHNITIUM_USERNAME": "dns-user", "TECHNITIUM_PASSWORD": "fake-dns-password"},
         )
-        for value in ("https://manager.example.org", "test-user", "fake-password",
-                      "dns-user", "fake-dns-password", "Benutzerkonto"):
+        for value in ("https://manager.example.org", "test-user",
+                      "dns-user", "Benutzerkonto"):
             self.assertIn(value, summary)
+        self.assertNotIn("fake-password", summary)
+        self.assertNotIn("fake-dns-password", summary)
+        self.assertIn("sudo cat -- /etc/cert-manager/npm-credentials", summary)
+        self.assertIn("sudo cat -- /etc/cert-manager/technitium-credentials", summary)
+        self.assertIn("privaten Terminal", summary)
 
     def test_missing_credentials_are_reported(self):
         summary = finish.render_summary({}, {"NPM_IDENTITY": "CHANGE_ME"}, {})
@@ -29,3 +34,10 @@ class FinishSetupTests(unittest.TestCase):
     def test_dashboard_accounts_are_identified_without_passwords(self):
         summary = finish.render_summary({}, {}, {}, ["admin"])
         self.assertIn("Dashboard-Benutzer: admin", summary)
+        self.assertIn("manage-dashboard-users.py passwd admin", summary)
+
+    def test_custom_npm_credentials_path_is_quoted(self):
+        summary = finish.render_summary({}, {"NPM_IDENTITY": "user", "NPM_SECRET": "secret"},
+                                        {}, npm_credentials=Path("/etc/private files/npm"))
+        self.assertIn("sudo cat -- '/etc/private files/npm'", summary)
+        self.assertNotIn("secret", summary)

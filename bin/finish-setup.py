@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Verify the installation and display operator credentials on the local TTY."""
+"""Verify the installation and display non-secret operator information."""
 import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 
@@ -46,7 +47,7 @@ def check_installation():
         raise RuntimeError("Doctor meldet Fehler. Zugangsdaten werden noch nicht angezeigt.")
 
 
-def render_summary(env, npm, dns, users=()):
+def render_summary(env, npm, dns, users=(), npm_credentials=Path("/etc/cert-manager/npm-credentials")):
     lines = ["", "Installation erfolgreich", "", "Dienstlinks"]
     for name, key in LINKS:
         url = env.get(key, "")
@@ -59,15 +60,24 @@ def render_summary(env, npm, dns, users=()):
               "  Das Dashboard-Konto ist unabhängig von NPM und Technitium."]
     if users:
         lines.append("  Dashboard-Benutzer: " + ", ".join(sorted(users)))
+        username = "admin" if "admin" in users else sorted(users)[0]
+        lines += ["    Passwort: beim Setup selbst festgelegt, nicht auslesbar.",
+                  "    Falls vergessen, im privaten Host-Terminal neu setzen:",
+                  "    sudo python3 /opt/cert-manager/bin/manage-dashboard-users.py passwd " + shlex.quote(username)]
     for name, identity, secret in (
         ("Nginx Proxy Manager", npm.get("NPM_IDENTITY"), npm.get("NPM_SECRET")),
         ("Technitium DNS", dns.get("TECHNITIUM_USERNAME"), dns.get("TECHNITIUM_PASSWORD")),
     ):
         if usable(identity) and usable(secret):
-            lines.extend([f"  {name}", f"    Benutzer: {identity}", f"    Passwort: {secret}"])
+            path = npm_credentials if name == "Nginx Proxy Manager" else DNS_CREDENTIALS
+            lines.extend([f"  {name}", f"    Benutzer: {identity}",
+                          "    Passwort: geschützt auf dem Host gespeichert.",
+                          "    Im privaten Host-Terminal anzeigen:",
+                          "    sudo cat -- " + shlex.quote(str(path))])
         else:
             lines.append(f"  {name}: Zugangsdaten nicht hinterlegt")
-    lines += ["", "Diese Ausgabe enthält vertrauliche Daten. Terminalausgabe sicher behandeln.", ""]
+    lines += ["", "Die Anzeige-Befehle nur in einem privaten Terminal verwenden.",
+              "Die Passwörter erscheinen dabei auf dem Bildschirm. Nicht teilen oder protokollieren.", ""]
     return "\n".join(lines)
 
 
@@ -84,11 +94,12 @@ def main():
             return
         env = read_values(ENV)
         npm_env = read_values(NPM_ENV)
-        npm = read_values(Path(npm_env.get("NPM_CREDENTIALS_FILE", "/etc/cert-manager/npm-credentials")))
+        npm_credentials = Path(npm_env.get("NPM_CREDENTIALS_FILE", "/etc/cert-manager/npm-credentials"))
+        npm = read_values(npm_credentials)
         dns = read_values(DNS_CREDENTIALS)
         users = json.loads(Path("/etc/cert-manager/auth/users.json").read_text())["users"]
         with open("/dev/tty", "w") as terminal:
-            terminal.write(render_summary(env, npm, dns, users))
+            terminal.write(render_summary(env, npm, dns, users, npm_credentials))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from error
 

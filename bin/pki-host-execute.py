@@ -368,9 +368,19 @@ def archive_unstarted():
 def execution_status():
     """Return only non-secret progress. Never take the migration lock to poll."""
     if JOURNAL.exists() or JOURNAL.is_symlink():
+        # build() creates the directory before the coordinator writes state.json.
+        # During this window the durable request is still present.
+        if not (JOURNAL / "state.json").exists() and (BASE / "execute-request.json").exists():
+            request = json.loads(host.approval.protected(BASE / "execute-request.json", 0, private=True).read_bytes())
+            if not re.fullmatch(r"[0-9a-f]{64}", request.get("plan_sha256", "")):
+                raise ValueError("Ausführungsanforderung ungültig.")
+            return {"phase": "preparing", "plan_sha256": request["plan_sha256"]}
         state = coord.load(JOURNAL / "state.json")
-        return {"phase": state["phase"], "plan_sha256": state["plan_sha256"],
-                "verified": len(state["verified"]), "total": len(state["domains"])}
+        result = {"phase": state["phase"], "plan_sha256": state["plan_sha256"],
+                  "verified": len(state["verified"]), "total": len(state["domains"])}
+        if state["phase"] == "renewing" and len(state["started"]) > len(state["verified"]):
+            result["current_domain"] = state["started"][-1]
+        return result
     pending = BASE / "execute-request.json"
     if pending.exists() or pending.is_symlink():
         request = json.loads(host.approval.protected(pending, 0, private=True).read_bytes())
@@ -398,6 +408,9 @@ def enqueue(digest):
     host.approval.protected(BASE, 0, directory=True, private=True)
     with host.locked(BASE):
         prerequisites()
+        previous = execution_status()
+        if previous.get("plan_sha256") == digest:
+            raise ValueError("Dieser Plan wurde bereits ausgeführt oder angefordert.")
         if (JOURNAL.exists() or JOURNAL.is_symlink() or (BASE / "migration-journal").exists()
                 or gate.read() or host.check(BASE)[2] != digest):
             raise ValueError("Plan nicht freigegeben oder Migration bereits offen.")

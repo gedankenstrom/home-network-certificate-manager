@@ -1,5 +1,33 @@
 # Änderungsverlauf
 
+## v0.7.0 – Stabil
+
+- Stabile Veröffentlichung der geführten CA-Verwaltung nach dem
+  erfolgreichen Neuinstallationstest von rc.3.
+- Versionsangaben und Portainer-Vorgaben auf v0.7.0 gesetzt.
+
+Siehe [Release Notes](docs/release-notes-v0.7.0.md).
+
+## v0.7.0-rc.3 – Release Candidate
+
+- CA-Wizard behält den gespeicherten Schritt bei vorübergehend fehlgeschlagener
+  Planprüfung und prüft die Verbindung automatisch erneut.
+- Öffentliche Root- und Zwischenstellen-Zertifikate werden einzeln ausgewählt.
+- Eingeklappte CA-Karten sind gleich hoch. Geöffnete Details vergrößern nur
+  die ausgewählte Karte.
+- Das Offline-Prüfwerkzeug erkennt den Schlüsselordner `~/HNC_BK/HNC-Schluessel`.
+
+Siehe [Release Notes](docs/release-notes-v0.7.0-rc.3.md).
+
+## v0.7.0-rc.2 – Release Candidate
+
+- Geführte Einrichtung und Prüfung verschlüsselter Sicherungen verbessert.
+- Sicherungsdownload und CA-Planprüfung nach Unterbrechungen fortsetzbar.
+- Öffentliche Sicherungsschlüssel werden bei der Einrichtung bewusst ausgewählt.
+- Offline-Prüfwerkzeug und Installationspaket aktualisiert.
+
+Siehe [Release Notes](docs/release-notes-v0.7.0-rc.2.md).
+
 ## v0.7.0-rc.1 – Release Candidate
 
 - Geführte Verwaltung der Zertifizierungsstellen mit einheitlichen Karten,

@@ -12,7 +12,7 @@ def identifier(value):
 
 
 def bindings(domains, proxies, certificates, other_hosts):
-    if (not isinstance(domains, list) or not 1 <= len(domains) <= 100
+    if (not isinstance(domains, list) or len(domains) > 100
             or not all(isinstance(d, str) and DOMAIN.fullmatch(d) for d in domains)
             or len(set(domains)) != len(domains)):
         raise ValueError("Ungültiger Zertifikatsbestand.")

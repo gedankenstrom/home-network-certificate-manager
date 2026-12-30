@@ -28,6 +28,7 @@ from domain_policy import allowed_domain, configured_zones
 from renewal_status import renewal_status
 from pki_production_status import public_status as pki_public_status
 import pki_approval_socket
+import pki_setup_socket
 
 DOMAIN_ZONES = configured_zones()
 MAX_BODY_SIZE = 4096
@@ -173,6 +174,74 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/pki/wizard-backup-download" and not parsed.query:
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            import stat
+            from shutil import copyfileobj
+            folder = Path('/var/lib/cert-manager/pki-wizard-download')
+            try:
+                status = json.loads((folder / 'state.json').read_text())
+                if status.get('phase') != 'ready':
+                    raise ValueError()
+                fd = os.open(folder / 'snapshot.tar.age', os.O_RDONLY | os.O_NOFOLLOW)
+                stream = os.fdopen(fd, 'rb')
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                    stream.close()
+                    raise ValueError()
+            except (OSError, ValueError):
+                send_json(self, 409, {"error": "Keine geprüfte Sicherung verfügbar."})
+                return
+            with stream:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Disposition', 'attachment; filename="hnc-pki-snapshot.tar.age"')
+                self.send_header('Content-Length', str(info.st_size))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                try:
+                    copyfileobj(stream, self.wfile, 1024 * 1024)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            return
+        if parsed.path in ("/pki/wizard-backup-status", "/pki/wizard-backup-check"):
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, pki_setup_socket.request(
+                    'backup-status' if parsed.path.endswith('-status') else 'backup-check'))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Sicherungsdienst nicht erreichbar."})
+            return
+        if parsed.path == "/pki/setup-status":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            service = pki_setup_socket.availability()
+            if service != "active":
+                send_json(self, 200, {"service": service})
+                return
+            try:
+                send_json(self, 200, {"service": service, **pki_setup_socket.request("status")})
+            except (OSError, ValueError, TypeError):
+                send_json(self, 200, {"service": "unreachable"})
+            return
+        if parsed.path == "/pki/renewal-preflight":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, pki_approval_socket.request("renewal-preflight"))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Host-Prüfung nicht verfügbar."})
+            return
         if parsed.path == "/pki/csr-status":
             ok, message = self.authorized()
             if not ok:
@@ -182,6 +251,16 @@ class AgentHandler(BaseHTTPRequestHandler):
                 send_json(self, 200, pki_approval_socket.request("csr-status"))
             except (OSError, ValueError, TypeError):
                 send_json(self, 503, {"error": "Host-Konfiguration nicht verfügbar."})
+            return
+        if parsed.path == "/pki/progress":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, pki_approval_socket.request("progress"))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Fortschritt nicht verfügbar."})
             return
         if parsed.path == "/pki/execution-status":
             ok, message = self.authorized()
@@ -239,6 +318,59 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = self.path.lstrip("/")
+        if action in ('pki/wizard-stage-preview', 'pki/wizard-stage-apply'):
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 16384:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                mode = 'stage-preview' if action.endswith('preview') else 'stage-apply'
+                allowed = {'receipt', 'public_key'} if mode == 'stage-preview' else {
+                    'receipt', 'public_key', 'plan_sha256', 'confirmed'}
+                if not isinstance(body, dict) or set(body) != allowed:
+                    raise ValueError()
+                send_json(self, 200, pki_setup_socket.request(mode, **body))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 409, {"error": "Nachweis oder Host-Vorprüfung fehlgeschlagen. Keine Freigabe erteilt."})
+            return
+        if action == "pki/wizard-backup-start":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= MAX_BODY_SIZE:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) not in (
+                        {'recipient', 'confirmed'}, {'recipient', 'confirmed', 'request_id'}):
+                    raise ValueError()
+                send_json(self, 200, pki_setup_socket.request('backup-start', **body))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 409, {"error": "Sicherung konnte nicht gestartet werden. Dienststatus und Voraussetzungen prüfen."})
+            return
+        if action == "pki/setup-activate":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_BODY_SIZE:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) != {"plan_sha256", "confirmed"}:
+                    raise ValueError()
+                result = pki_setup_socket.request("activate", **body)
+                send_json(self, 200, {"configured": result.get("configured") is True})
+            except (OSError, ValueError, TypeError):
+                send_json(self, 409, {"error": "Einrichtung nicht aktiviert. Voraussetzungen erneut prüfen."})
+            return
         if action == "pki/csr-create":
             ok, message = self.authorized()
             if not ok:
@@ -255,6 +387,22 @@ class AgentHandler(BaseHTTPRequestHandler):
             except (OSError, ValueError, TypeError):
                 send_json(self, 503, {"error": "Anforderung konnte nicht erstellt werden. Geschützte Host-Konfiguration prüfen."})
             return
+        if action == "pki/baseline-refresh":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= length <= 16384:
+                    raise ValueError()
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict) or set(body) != {"receipt", "public_key", "confirmed"}:
+                    raise ValueError()
+                send_json(self, 200, pki_approval_socket.request("baseline-refresh", **body))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 409, {"error": "Ausgangssicherung konnte nicht übernommen werden."})
+            return
         if action == "pki/prepare":
             ok, message = self.authorized()
             if not ok:
@@ -268,8 +416,10 @@ class AgentHandler(BaseHTTPRequestHandler):
                 if not isinstance(body, dict) or set(body) not in ({"root", "intermediate"}, {"root", "intermediate", "issuance_id"}):
                     raise ValueError()
                 send_json(self, 200, pki_approval_socket.request("prepare", **body))
+            except pki_approval_socket.PreparationFailure as error:
+                send_json(self, 409, {"code": error.code})
             except (OSError, ValueError, TypeError):
-                send_json(self, 503, {"error": "Host-Plan konnte nicht vorbereitet werden."})
+                send_json(self, 503, {"code": "prepare_host"})
             return
         if action == "pki/execute":
             ok, message = self.authorized()

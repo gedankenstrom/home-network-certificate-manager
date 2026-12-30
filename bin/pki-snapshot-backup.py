@@ -179,8 +179,8 @@ def verify_stream(stream, destination=None, public_root=None):
             if parts[0] not in PARTS or len(parts) < 2:
                 raise ValueError("Unbekannter Sicherungsbereich.")
             reader = HashReader(archive.extractfile(item))
-            is_root = bool(re.fullmatch(r"step/certs/(?:root_ca|hnc-[0-9a-f]{32}-root)\.crt", name))
-            capture = name == "step/config/ca.json" or (public_root is not None and is_root)
+            is_ca = bool(re.fullmatch(r"step/certs/(?:root_ca|intermediate_ca|hnc-[0-9a-f]{32}-(?:root|intermediate))\.crt", name))
+            capture = name == "step/config/ca.json" or (public_root is not None and is_ca)
             if capture and (item.size > 16384 or len(roots) > 1024):
                 raise ValueError("CA-Metadaten sind zu groß.")
             captured = bytearray() if capture else None
@@ -217,6 +217,9 @@ def verify_stream(stream, destination=None, public_root=None):
         if active[0] not in roots:
             raise ValueError("Aktives Root-Zertifikat fehlt.")
         public_root["root"] = roots[active[0]]
+        if active[1] not in roots:
+            raise ValueError("Aktives Zwischenstellen-Zertifikat fehlt.")
+        public_root["intermediate"] = roots[active[1]]
     if destination is not None:
         # Tar contains files only. Recreate even an empty optional directory.
         for part in PARTS:

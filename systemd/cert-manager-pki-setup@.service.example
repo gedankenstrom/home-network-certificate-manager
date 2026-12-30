@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificate Manager protected PKI setup request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-protected-setup.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+RuntimeMaxSec=600

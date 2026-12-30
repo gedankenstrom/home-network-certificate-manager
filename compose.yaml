@@ -40,6 +40,7 @@ services:
       - ${CA_CERT_DIR:-./ca}:/app/ca:ro
       - ${AUTH_DIR:-/etc/cert-manager/auth}:/run/hnc-auth:ro
       - /var/lib/cert-manager/dashboard:/run/hnc-dashboard
+      - /var/lib/cert-manager/pki-wizard-download:/run/hnc-backup-status:ro
     networks:
       npm: {}
       ca_dns: {}

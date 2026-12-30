@@ -33,8 +33,26 @@ def prepare(base, root, intermediate, issuance_id=None):
             raise ValueError("Offene Migration zuerst prüfen.")
         if module("pki-maintenance-gate.py").read():
             raise ValueError("Wartungssperre aktiv.")
-        seed, _ = approval.recheck(base / "production-plan.json", 0)
+        seed, seed_hash = approval.recheck(base / "production-plan.json", 0)
         paths = {key: Path(value) for key, value in seed["paths"].items()}
+        # A lost response must not replace an already prepared plan or revoke
+        # its grant. Reuse only a protected staged key and a fully rechecked
+        # plan for exactly these public certificates.
+        staged_key = paths["transition"].parent / "intermediate.key"
+        if (staged_key.exists() and seed["transition"]["new_root_sha256"] == transition.fingerprint(root.encode("ascii"))
+                and seed["transition"]["new_intermediate_sha256"] == transition.fingerprint(intermediate.encode("ascii"))):
+            approval.protected(staged_key, 0, private=True)
+            if issuance_id is not None:
+                _, key = module("pki-offline-csr.py").resolve_candidate(
+                    base, issuance_id, paths["transition"] / "new-intermediate.crt", approval)
+                settings = host.settings(base, require_candidate=False)
+                if host.key_public(key, Path(settings["password_file"])) != host.key_public(
+                        staged_key, Path(settings["password_file"])):
+                    raise ValueError("Anforderung und vorbereiteter Schlüssel stimmen nicht überein.")
+            result = pre.inspect_batch(base, require_approval=False)
+            if result["plan_sha256"] != seed_hash:
+                raise ValueError("Plan wurde während der Prüfung geändert.")
+            return {"prepared": True, "plan_sha256": seed_hash, "reused": True}
         stage = base / ("prepared-" + secrets.token_hex(16))
         stage.mkdir(mode=0o700)
         installed = False
@@ -44,8 +62,12 @@ def prepare(base, root, intermediate, issuance_id=None):
                 approval.write_new(stage / name, source.read_bytes(), 0)
             for name, value in (("root.crt", root), ("intermediate.crt", intermediate)):
                 approval.write_new(stage / name, value.encode("ascii"), 0)
-            if issuance_id is not None:
-                key = module("pki-offline-csr.py").candidate(base, issuance_id, stage / "intermediate.crt", approval)
+            # A browser can retain an older ID. The certificate and its unique
+            # verified stored request determine the key, even after resumption.
+            match = module("pki-offline-csr.py").resolve_candidate(
+                base, issuance_id, stage / "intermediate.crt", approval)
+            if match is not None:
+                issuance_id, key = match
                 approval.write_new(stage / "intermediate.key", key.read_bytes(), 0)
             settings = host.settings(base, require_candidate=issuance_id is None)
             candidate_key = stage / "intermediate.key" if issuance_id is not None else Path(settings["candidate_key"])

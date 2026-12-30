@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificate Manager protected PKI setup socket
+
+[Socket]
+ListenStream=/run/cert-manager-pki-setup.sock
+SocketUser=root
+SocketGroup=cert-manager
+SocketMode=0660
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

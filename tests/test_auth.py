@@ -50,3 +50,27 @@ class AuthTests(unittest.TestCase):
             path.write_text('{"version":1,"users":{"admin":"invalid"}}')
             with self.assertRaises(ValueError):
                 auth.load_users(path)
+
+    def test_persistent_session_restart_revocation_and_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sessions.json"
+            clock = [1000]
+            users = {"admin": self.encoded}
+            sessions = auth.Sessions(lambda: clock[0], store=path)
+            token, csrf = sessions.login("admin", "test password with enough length", users)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            restarted = auth.Sessions(lambda: clock[0], store=path)
+            self.assertEqual(restarted.resolve(token, users), {"username": "admin", "csrf": csrf})
+            restarted.logout(token)
+            self.assertIsNone(auth.Sessions(lambda: clock[0], store=path).resolve(token, users))
+            token, _ = restarted.login("admin", "test password with enough length", users)
+            clock[0] += auth.IDLE_SECONDS
+            self.assertIsNone(auth.Sessions(lambda: clock[0], store=path).resolve(token, users))
+
+    def test_persistent_store_rejects_unsafe_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sessions.json"
+            path.write_text("{}")
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                auth.Sessions(store=path)

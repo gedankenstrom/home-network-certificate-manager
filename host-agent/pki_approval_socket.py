@@ -17,11 +17,25 @@ ISSUE_ERRORS = {
 class IssuanceFailure(ValueError):
     pass
 
+PREPARATION_ERRORS = {"prepare_busy", "prepare_key", "prepare_backup", "prepare_chain",
+                      "prepare_inventory", "prepare_host"}
 
-def request(action, confirmation="", trust_confirmation="", root="", intermediate="", issuance_id=None, mode="", confirmed=False):
-    if action not in ("preview", "approve", "execution-status", "execute", "prepare", "csr-create", "csr-status"):
+
+class PreparationFailure(ValueError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def request(action, confirmation="", trust_confirmation="", root="", intermediate="", issuance_id=None, mode="", confirmed=False, receipt="", public_key=""):
+    if action not in ("preview", "approve", "execution-status", "progress", "execute", "prepare", "csr-create", "csr-status", "baseline-refresh", "renewal-preflight"):
         raise ValueError()
     payload = {"action": action}
+    if action == "baseline-refresh":
+        if (confirmed is not True or not isinstance(receipt, str) or not isinstance(public_key, str)
+                or not 1 <= len(receipt) <= 4096 or not 1 <= len(public_key) <= 4096):
+            raise ValueError()
+        payload.update(receipt=receipt, public_key=public_key, confirmed=True)
     if action == "prepare":
         if (confirmation or trust_confirmation or not isinstance(root, str) or
                 not isinstance(intermediate, str) or not 1 <= len(root) <= 16384 or
@@ -54,6 +68,8 @@ def request(action, confirmation="", trust_confirmation="", root="", intermediat
     if len(raw) > 40000 or not raw.endswith(b"\n"):
         raise ValueError()
     result = json.loads(raw)
+    if action == "prepare" and isinstance(result, dict) and result.get("error") in PREPARATION_ERRORS:
+        raise PreparationFailure(result["error"])
     if action == "issue" and isinstance(result, dict) and result.get("error") in ISSUE_ERRORS:
         raise IssuanceFailure(ISSUE_ERRORS[result["error"]])
     if not isinstance(result, dict) or "error" in result:

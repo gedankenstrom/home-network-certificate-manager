@@ -164,6 +164,7 @@ export default function App() {
 type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings";
 const pages: Page[] = ["dashboard", "certificates", "ca", "acme", "system", "settings"];
 function currentPage(): Page {
+  if (window.location.hash === "#ca/setup") return "ca";
   const hash = window.location.hash.slice(1) as Page;
   return pages.includes(hash) ? hash : "dashboard";
 }
@@ -177,6 +178,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
   }, []);
   const navigate = (next: Page) => {
     setPage(next); setActionMessage(null);
+    if (next === "ca") window.dispatchEvent(new Event("hnc-ca-overview"));
     if (window.location.hash !== "#" + next) window.location.hash = next;
     window.scrollTo({ top: 0 });
   };
@@ -380,7 +382,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
             <div className="account-info"><span>Angemeldet als</span><strong title={session.username}>{session.username}</strong></div>
             <button type="button" title="Abmelden" aria-label="Abmelden" onClick={() => void logout()}><LogOut size={17} /></button>
           </div>
-          <div className="version">VERSION 0.7.0-rc.1</div>
+          <div className="version">VERSION 0.7.0</div>
         </div>
       </aside>
 
@@ -389,7 +391,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
           <div>
             <div className="eyebrow">HOME NETWORK / ZERTIFIKATE</div>
             <h1>{{ dashboard: "Dashboard", certificates: "Zertifikate", ca: "Vertrauensstelle (CA)", acme: "Automatische Erneuerung", system: "Systemstatus", settings: "Einstellungen" }[page]}</h1>
-            <p>{{ dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Vertrauensanker, Zwischenstelle und geplante Änderungen.", acme: "Prüfe, wann Dienstzertifikate automatisch erneuert werden.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
+            <p>{{ dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Prüfe deine Root-CA und Zwischenstelle oder plane eine Erneuerung.", acme: "Prüfe, wann Dienstzertifikate automatisch erneuert werden.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
           </div>
           <div className="readonly"><LockKeyhole size={15} /> {page === "dashboard" ? "Monitoring" : "Verwaltung"}</div>
         </header>

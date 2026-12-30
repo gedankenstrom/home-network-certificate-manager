@@ -56,11 +56,11 @@ def leaf_hash(data):
     return hashlib.sha256(transition.openssl("x509", "-outform", "DER", data=data)).hexdigest()
 
 
-def plan_data(directory, domains, home, agent, uid=None):
+def plan_data(directory, domains, home, agent, uid=None, *, allow_empty=False):
     record = transition.verify(directory)
     if not agent or not valid_name(agent):
         raise ValueError("Gültiger Host-Agent-Name erforderlich.")
-    if not domains or len(domains) > 100 or len(set(domains)) != len(domains):
+    if (not domains and not allow_empty) or len(domains) > 100 or len(set(domains)) != len(domains):
         raise ValueError("1 bis 100 eindeutige Domains erforderlich.")
     entries = []
     for domain in domains:
@@ -88,14 +88,12 @@ def managed_domains(home, agent, uid=None):
             raise ValueError("Unsichere ACME-Konfiguration.")
         if domain != agent:
             domains.append(domain)
-    if not domains:
-        raise ValueError("Keine verwalteten Domain-Zertifikate gefunden.")
     return domains
 
 
 def all_plan_data(directory, home, agent, uid=None):
     domains = managed_domains(home, agent, uid)
-    return {**plan_data(directory, domains, home, agent, uid), "scope": "all"}
+    return {**plan_data(directory, domains, home, agent, uid, allow_empty=True), "scope": "all"}
 
 
 def write_new(path, data):

@@ -9,6 +9,7 @@ import re
 import secrets
 import sys
 import time
+import traceback
 from types import SimpleNamespace
 
 BASE = Path("/etc/cert-manager/pki-production")
@@ -25,10 +26,63 @@ publisher = module("pki-publish-production-status.py")
 approval = publisher.approval
 
 
+def preparation_failure(error):
+    """Return only fixed codes; never return paths, key data or command output."""
+    if isinstance(error, BlockingIOError):
+        return "prepare_busy"
+    message = str(error)
+    if message in ("Intermediate-Schlüssel passt nicht zum Zertifikat.",
+                   "Das Zertifikat passt nicht zur angeforderten Zwischenstelle.",
+                   "Der Name der Zwischenstelle stimmt nicht mit der Anforderung überein.",
+                   "CA-Schlüssel kann nicht mit dem Dienstpasswort gelesen werden.",
+                   "Mehrere passende Anforderungen gefunden. Bitte die ursprüngliche Anforderung auswählen."):
+        return "prepare_key"
+    if message in ("Offene Migration zuerst prüfen.", "Wartungssperre aktiv."):
+        return "prepare_busy"
+    files = {Path(frame.filename).name for frame in traceback.extract_tb(error.__traceback__)}
+    if "pki-production-approval.py" in files and message in (
+            "Plan oder Eingabedateien haben sich geändert.",
+            "Sicherungsnachweis passt nicht zur Sicherung.",
+            "Sicherung gehört nicht zur bisherigen Root CA."):
+        return "prepare_backup"
+    if "prepare-pki-transition.py" in files or "pki-offline-csr.py" in files:
+        return "prepare_chain"
+    if "pki-host-batch-preflight.py" in files or "pki-renew-batch.py" in files:
+        return "prepare_inventory"
+    return "prepare_host"
+
+
 def handle(request):
     if os.geteuid() != 0 or not isinstance(request, dict):
         raise ValueError()
     action = request.get("action")
+    if action == "baseline-refresh":
+        if set(request) != {"action", "receipt", "public_key", "confirmed"} or request["confirmed"] is not True:
+            raise ValueError()
+        approval.protected(BASE, 0, directory=True, private=True)
+        fd = os.open(BASE / "approval.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return module("pki-refresh-baseline.py").refresh(
+                request["receipt"], request["public_key"], request["confirmed"])
+    if action == "renewal-preflight":
+        if set(request) != {"action"}:
+            raise ValueError()
+        execution = module("pki-host-execute.py")
+        try:
+            approval.protected(BASE, 0, directory=True, private=True)
+            if any((BASE / name).exists() or (BASE / name).is_symlink() for name in
+                   ("full-migration", "migration-journal", "execute-request.json")):
+                return {"ready": False, "reason": "busy"}
+            execution.prerequisites()
+            execution.host.settings(BASE, require_candidate=False)
+        except (OSError, ValueError, KeyError, RuntimeError, execution.subprocess.SubprocessError):
+            return {"ready": False, "reason": "host"}
+        try:
+            approval.recheck(BASE / "production-plan.json", 0)
+        except (OSError, ValueError, KeyError, RuntimeError, execution.subprocess.SubprocessError):
+            return {"ready": False, "reason": "baseline"}
+        return {"ready": True}
     if action == "csr-status":
         if set(request) != {"action"}:
             raise ValueError()
@@ -53,9 +107,24 @@ def handle(request):
             raise ValueError()
         approval.protected(BASE, 0, directory=True, private=True)
         fd = os.open(BASE / "approval.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "r+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return module("pki-prepare-host-plan.py").prepare(BASE, request["root"], request["intermediate"], request.get("issuance_id"))
+        try:
+            with os.fdopen(fd, "r+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return module("pki-prepare-host-plan.py").prepare(BASE, request["root"], request["intermediate"], request.get("issuance_id"))
+        except Exception as error:
+            return {"error": preparation_failure(error)}
+    if action == "progress":
+        if set(request) != {"action"}:
+            raise ValueError()
+        execution = module("pki-host-execute.py")
+        approval.protected(execution.BASE, 0, directory=True, private=True)
+        # A journal can be renamed while the migration finishes.
+        for attempt in range(3):
+            try:
+                return execution.execution_status()
+            except FileNotFoundError:
+                if attempt == 2:
+                    raise
     if action in ("execution-status", "execute"):
         execution = module("pki-host-execute.py")
         approval.protected(execution.BASE, 0, directory=True, private=True)

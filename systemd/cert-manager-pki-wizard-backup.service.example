@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificate Manager guided backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-wizard-backup.py run
+ExecStopPost=/usr/bin/python3 -B /opt/cert-manager/bin/pki-wizard-backup.py recover
+TimeoutStartSec=1800
+TimeoutStopSec=600
+UMask=0077

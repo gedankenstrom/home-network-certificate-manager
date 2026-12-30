@@ -137,7 +137,8 @@ def plan_data(paths, uid):
     domains = [entry.get("domain") for entry in entries]
     agent = batch.get("agent_excluded")
     if (batch.get("version") != 1 or batch.get("transition") != record or
-            not valid_name(agent) or not 1 <= len(domains) <= 100 or
+            not valid_name(agent) or len(domains) > 100 or
+            (not domains and batch.get("scope") != "all") or
             len(set(domains)) != len(domains) or agent in domains or
             not all(valid_name(d) for d in domains) or
             not all(re.fullmatch(r"[0-9a-f]{64}", e.get("previous_sha256", "")) for e in entries)):

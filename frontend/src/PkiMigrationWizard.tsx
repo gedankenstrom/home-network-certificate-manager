@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 import { apiFetch } from "./api";
+import { DownloadHint } from "./DownloadHint";
 
 type Preview = {
   available: boolean; lab?: boolean; plan_sha256?: string; root_changed?: boolean;
@@ -172,6 +173,9 @@ export function PkiMigrationWizard({ currentRoot, newRoot, intermediate, rootPem
           Prüfe den Fingerabdruck über einen vertrauenswürdigen Weg. Lass die bisherige Root für den Rückweg installiert.</p>
         <code style={{ display: "block", overflowWrap: "anywhere" }}>{normalize(newRoot)}</code>
         <button className="secondary-button" onClick={downloadRoot}>Vorgeschlagene Root herunterladen</button>
+        <DownloadHint kind="necessary" location="Downloads auf deinem Gerät."
+          next="Fingerabdruck unabhängig vergleichen, Root auf betroffenen Geräten installieren und anschließend bestätigen."
+          reuse="Das öffentliche Zertifikat für weitere Geräte aufbewahren." />
         <label className="pki-confirmation"><span>
           <input type="checkbox" checked={trustConfirmed} onChange={e => setTrustConfirmed(e.target.checked)} />
           {" "}Vertrauensanker auf den betroffenen Geräten installiert und geprüft

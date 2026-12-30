@@ -3,6 +3,7 @@
 import argparse
 import getpass
 import grp
+import importlib.util
 import ipaddress
 import json
 import os
@@ -293,6 +294,33 @@ def confirm_root_custody(state):
         save_state(state)
 
 
+def guide_root_custody(state):
+    """Offer the local browser guide before any new services are started."""
+    root = STACK / "step/certs/root_ca.crt"
+    key = STACK / "step/secrets/root_ca_key"
+    if not key.exists() or state.get("root_custody_confirmed"):
+        confirm_root_custody(state)
+        return
+    print("Die Root-Sicherung kann im lokalen Browser-Assistenten erstellt werden.")
+    print("Bei einer SSH-Verbindung wird dafür ein zweiter SSH-Tunnel benötigt.")
+    choice = input("Browser-Assistent [1] / manuelle Offline-Sicherung [2] [1]: ").strip() or "1"
+    if choice == "2":
+        confirm_root_custody(state)
+        return
+    if choice != "1":
+        raise ValueError("Ungültige Auswahl.")
+    spec = importlib.util.spec_from_file_location("pki_bootstrap_guide", INSTALL / "bin/pki-bootstrap-guide.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    identity = module.guide(root, key, STACK / "secrets/step-password")
+    if module.key_identity(key) != identity:
+        raise ValueError("Root-Schlüssel wurde geändert. Keine Datei entfernt.")
+    key.unlink()
+    state["root_custody_confirmed"] = True
+    save_state(state)
+    print("Offline-Aufbewahrung bestätigt. Root-Datei vom Host entfernt.", flush=True)
+
+
 def provision(state, resume=False):
     if not resume:
         STACK.mkdir(mode=0o700)
@@ -332,7 +360,7 @@ def provision(state, resume=False):
         run([sys.executable, str(INSTALL / "bin/normalize-initial-step-intermediate.py"),
              "--step-directory", str(STACK / "step"),
              "--password-file", str(STACK / "secrets/step-password")])
-    confirm_root_custody(state)
+    guide_root_custody(state)
     run([sys.executable, str(INSTALL / "bin/configure-step-ca-lifetime.py"),
          "--ca-config", str(ca_config), "--apply"])
     # The helper preserves the CA config owner and creates a protected backup.

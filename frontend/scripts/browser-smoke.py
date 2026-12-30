@@ -17,6 +17,9 @@ from playwright.sync_api import sync_playwright, expect
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--static-dir", type=Path, default=Path(__file__).resolve().parents[1] / "dist")
+    parser.add_argument("--full-wizard-only", action="store_true")
+    parser.add_argument("--ca-navigation-only", action="store_true")
+    parser.add_argument("--setup-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
         temp = Path(temporary)
@@ -43,7 +46,7 @@ def main():
                   acme=dict(reachable=True), checked_at=life["checked_at"])
         infra = dict(status="ok", nginx_proxy_manager=dict(reachable=True),
                      technitium_dns=dict(reachable=True), technitium_web=dict(reachable=True))
-        digest = "A" * 64
+        digest = "a" * 64
         plan = dict(root_changed=False, intermediate_changed=True, root_change_type="unchanged",
                     proposed=dict(root=root, intermediate=inter))
         preview = dict(available=True, lab=False, plan_sha256=digest, root_changed=False,
@@ -71,6 +74,8 @@ def main():
             def reply(data, status=200):
                 route.fulfill(status=status, json=data)
             if state["fail"] == path:
+                if path == "/api/pki/prepare":
+                    state["prepare_failed"] = True
                 reply({"detail": "Testdienst nicht erreichbar."}, 503); return
             if path == "/api/auth/session":
                 reply(dict(username="test", csrf="test-csrf") if state["logged_in"] else {}, 200 if state["logged_in"] else 401); return
@@ -93,22 +98,59 @@ def main():
                 reply(dict(plan, root_changed=state["root_changed"],
                            proposed=dict(root=new_root if state["root_changed"] else root, intermediate=inter))); return
             if path == "/api/pki/approval-preview":
+                if state.get("prepare_failed"):
+                    reply({"available": False}); return
                 reply(dict(preview, root_changed=state["root_changed"],
                            new_root_sha256=(new_root if state["root_changed"] else root)["fingerprint"])); return
             if path == "/api/pki/csr-create":
                 reply(dict(issuance_id="a"*32, csr="-----BEGIN CERTIFICATE REQUEST-----\nVEVTVA==\n-----END CERTIFICATE REQUEST-----\n")); return
             if path == "/api/pki/prepare":
+                state["prepare_failed"] = False
+                if state.pop("lose_prepare", False):
+                    state["fail"] = "/api/pki/approval-preview"
+                    route.abort("failed"); return
                 reply(dict(prepared=True, plan_sha256=digest)); return
             if path == "/api/pki/approve":
                 reply(dict(approved=True, plan_sha256=digest)); return
             if path == "/api/pki/execute":
-                state["phase"] = "switching"; state["polls"] = 0; reply(dict(started=True)); return
-            if path == "/api/pki/execution-status":
+                state["phase"] = "switching"; state["polls"] = 0
+                if state.pop("lose_start", False):
+                    reply({"detail": "Antwort unterbrochen"}, 503); return
+                reply(dict(started=True)); return
+            if path in ("/api/pki/execution-status", "/api/pki/progress"):
                 if state["phase"] == "switching":
                     state["polls"] += 1
                     if state["polls"] > 1:
                         state["phase"] = "completed"
-                reply(dict(phase=state["phase"], available=True, total=3, verified=3 if state["phase"] == "completed" else 0)); return
+                reply(dict(phase=state["phase"], plan_sha256=digest, approved_plan_sha256=digest,
+                           available=True, total=3, verified=3 if state["phase"] == "completed" else 0)); return
+            if path == "/api/pki/setup-status":
+                reply(state.get("setup_status", {"service": "missing"})); return
+            if path == "/api/pki/wizard-backup-status":
+                reply({"phase": state.get("backup_phase", "idle"), "recipient": state.get("backup_recipient") if state.get("backup_phase") == "ready" else None,
+                       "request_id": state.get("backup_request_id"),
+                       "archive_sha256": "a"*64 if state.get("backup_phase") == "ready" else None}); return
+            if path == "/api/pki/wizard-backup-start":
+                state["backup_recipient"] = request.post_data_json["recipient"]
+                state["backup_request_id"] = request.post_data_json.get("request_id")
+                state["backup_phase"] = "ready"; reply({"started": True}); return
+            if path == "/api/pki/wizard-backup-download":
+                route.fulfill(status=200, body=b"test archive", content_type="application/octet-stream",
+                              headers={"Content-Disposition": 'attachment; filename="hnc-pki-snapshot.tar.age"'}); return
+            if path == "/api/pki/baseline-refresh":
+                state["baseline_needed"] = False; reply({"refreshed": True}); return
+            if path == "/api/pki/wizard-backup-check":
+                reply({"ready": True}); return
+            if path == "/api/pki/wizard-stage-preview":
+                reply({"plan_sha256": "a"*64, "key_sha256": "b"*64}); return
+            if path == "/api/pki/wizard-stage-apply":
+                state["setup_status"] = dict(service="active", configuration="missing", stage="present", plan_sha256="a"*64)
+                reply({"prepared": True}); return
+            if path == "/api/pki/setup-activate":
+                assert request.post_data_json == {"plan_sha256": "a" * 64, "confirmed": True}
+                state["phase"] = "idle"; reply({"configured": True}); return
+            if path == "/api/pki/lifecycle" and state.get("setup_missing"):
+                reply({**life, "root": None, "intermediate": None, "chain_valid": False, "status": "critical"}); return
             job = dict(job_id="a"*32, status="completed", success=True, returncode=0, logs="Erneuert: demo.home.arpa",
                        domain="demo.home.arpa", action="renew", created_at=life["checked_at"])
             if path.startswith("/api/manage/jobs/"):
@@ -133,6 +175,8 @@ def main():
                 "/api/service-links": dict(links=[dict(name="Technitium DNS", url="/test-service/dns"),
                                                    dict(name="Nginx Proxy Manager", url="/test-service/npm")]),
                 "/api/pki/lifecycle": life, "/api/pki/csr-status": dict(available=True),
+                "/api/pki/renewal-preflight": dict(ready=not state.get("baseline_needed"),
+                    reason="baseline" if state.get("baseline_needed") else None),
                 "/api/pki/readiness": dict(checks=[dict(name="Sicherung", status="ok")]),
                 "/api/pki/lab": dict(enabled=True, busy=False, migrated=state["lab_migrated"], backup_id="c"*32,
                                      fingerprint="B"*64, approved_plan=digest),
@@ -177,6 +221,181 @@ def main():
                 page.get_by_label("Passwort").fill("test")
                 page.get_by_role("button", name="Anmelden").click()
                 expect(page.get_by_text("Dein Zertifikatssystem")).to_be_visible()
+                if args.ca_navigation_only:
+                    draft = dict(version=1, mode="full", purpose="renew", step=1, offlineStep=0,
+                        operation="a"*32, source="manual", manualPart="root", root="", intermediate="", csr="", issuanceId="",
+                        previous=dict(root="B"*64, intermediate=""))
+                    page.evaluate("draft => localStorage.setItem('hnc-ca-renewal-v1', JSON.stringify(draft))", draft)
+                    page.get_by_role("link", name="Vertrauensstelle (CA)").click()
+                    expect(page.get_by_text("Der gespeicherte Entwurf gehört zu einer anderen Root-CA.")).to_be_visible()
+                    expect(page.get_by_role("heading", name="Was möchtest du tun?")).to_be_visible()
+                    cards = page.locator(".ca-cert-card")
+                    expect(cards).to_have_count(2)
+                    closed_height = cards.nth(1).bounding_box()["height"]
+                    assert abs(cards.nth(0).bounding_box()["height"] - closed_height) < 1
+                    cards.nth(0).get_by_role("button", name="Technische Details").click()
+                    assert cards.nth(1).bounding_box()["height"] <= closed_height
+                    assert cards.nth(0).bounding_box()["height"] > closed_height
+                    cards.nth(0).get_by_role("button", name="Technische Details").click()
+                    assert abs(cards.nth(0).bounding_box()["height"] - cards.nth(1).bounding_box()["height"]) < 1
+                    draft["previous"]["root"] = root["fingerprint"]
+                    page.evaluate("draft => localStorage.setItem('hnc-ca-renewal-v1', JSON.stringify(draft))", draft)
+                    page.reload()
+                    page.get_by_role("button", name="Gespeicherten Assistenten fortsetzen").click()
+                    expect(page.get_by_role("heading", name="Root-CA verlängern")).to_be_visible()
+                    page.reload()
+                    expect(page.get_by_role("heading", name="Root-CA verlängern")).to_be_visible()
+                    page.get_by_role("link", name="Vertrauensstelle (CA)").click()
+                    expect(page.get_by_role("heading", name="Was möchtest du tun?")).to_be_visible()
+                    page.get_by_role("button", name="Zertifikatsinfrastruktur überprüfen").click()
+                    page.get_by_role("button", name="Prüfung starten").click()
+                    page.get_by_role("button", name="Fertig", exact=True).click()
+                    expect(page.get_by_role("button", name="Gespeicherten Assistenten fortsetzen")).to_be_visible()
+                    page.get_by_role("link", name="Dashboard", exact=True).click()
+                    page.get_by_role("link", name="Vertrauensstelle (CA)").click()
+                    expect(page.get_by_role("heading", name="Was möchtest du tun?")).to_be_visible()
+                    browser.close()
+                    print("CA_NAVIGATION_OK", flush=True)
+                    return
+                if args.full_wizard_only:
+                    page.get_by_role("link", name="Vertrauensstelle (CA)").click()
+                    page.get_by_role("button", name="Gesamte Infrastruktur erneuern").click()
+                    state["baseline_needed"] = True
+                    page.get_by_role("button", name="Voraussetzungen prüfen").click()
+                    state["setup_status"] = dict(service="active", configuration="present", verified_recipient="age1" + "a"*58)
+                    page.evaluate("""() => localStorage.setItem('hnc-backup-request-setup', JSON.stringify({
+                        id: '1'.repeat(32), recipient: 'age1' + 'c'.repeat(58), accepted: true
+                    }))""")
+                    page.get_by_role("button", name="Ausgangssicherung aktualisieren").click()
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 1 von 13 · Ausgangssicherung aktualisieren")
+                    page.reload()
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 1 von 13 · Ausgangssicherung aktualisieren")
+                    expect(page.get_by_text("age1" + "a"*58, exact=True)).to_be_visible()
+                    expect(page.get_by_label("Öffentlicher age-Schlüssel")).to_have_count(0)
+                    page.get_by_role("button", name="Sicherungsschlüssel wechseln").click()
+                    page.get_by_label("Öffentlicher age-Schlüssel").fill("age1" + "b" * 58)
+                    expect(page.get_by_text("Der Schlüssel weicht von der geprüften Ausgangssicherung", exact=False)).to_be_visible()
+                    page.get_by_label("Ich bestätige das kurze Anhalten der Dienste.").check()
+                    expect(page.get_by_role("button", name="Neue Sicherung erstellen")).to_be_disabled()
+                    page.get_by_role("button", name="Geprüften Schlüssel beibehalten").click()
+                    page.get_by_label("Ich bestätige das kurze Anhalten der Dienste.").check()
+                    page.get_by_role("button", name="Neue Sicherung erstellen").click()
+                    page.get_by_role("link", name="Sicherung herunterladen").wait_for()
+                    assert state["backup_recipient"] == "age1" + "a"*58
+                    with page.expect_download() as backup_download:
+                        page.get_by_role("link", name="Sicherung herunterladen").click()
+                    assert backup_download.value.suggested_filename == "hnc-pki-snapshot.tar.age"
+                    page.get_by_label("Sicherung heruntergeladen").click()
+                    page.reload()
+                    expect(page.get_by_label("Prüfnachweis auswählen")).to_be_visible()
+                    assert state["calls"].count(("POST", "/api/pki/wizard-backup-start")) == 1
+                    page.get_by_role("button", name="Zurück zum Download").click()
+                    page.get_by_label("Sicherung heruntergeladen").click()
+                    receipt = dict(record=dict(version=1, check="age-manifest", archive_sha256="a"*64,
+                        root_sha256="A"*64, file_count=1, verified_at=123), signature="YWJj")
+                    pub = subprocess.check_output(["openssl", "pkey", "-in", str(temp / "root.key"), "-pubout"]).decode()
+                    bundle = dict(version=1, receipt=receipt, public_key=pub)
+                    page.get_by_label("Prüfnachweis auswählen").set_input_files(
+                        dict(name="dashboard-nachweis.json", mimeType="application/json", buffer=json.dumps(bundle).encode()))
+                    page.get_by_label("Alten Plan ersetzen und seine Freigabe aufheben", exact=False).check()
+                    page.get_by_role("button", name="Ausgangssicherung übernehmen").click()
+                    expect(page.get_by_label("Vorhaben")).to_have_value("rotate")
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 2 von 13 · Vorhaben")
+                    expect(page.get_by_text("Ausgangssicherung übernommen", exact=True)).to_be_visible()
+                    assert state["calls"].count(("POST", "/api/pki/baseline-refresh")) == 1
+                    page.get_by_role("button", name="Werkzeuge vorbereiten").click()
+                    expect(page.get_by_text("Werkzeuge auf dem Signierrechner")).to_be_visible()
+                    with page.expect_download() as tool:
+                        page.get_by_role("link", name="Signierwerkzeug herunterladen").click()
+                    assert tool.value.suggested_filename == "pki-offline-issue.py"
+                    page.get_by_role("button", name="Zum Root-Zertifikat").click()
+                    expect(page.get_by_role("button", name="Anforderung vorbereiten")).to_be_disabled()
+                    page.get_by_label("Wo möchtest du beginnen?").select_option("backup")
+                    expect(page.locator("pre")).to_contain_text("guide backup-root")
+                    page.get_by_label("Wo möchtest du beginnen?").select_option("create")
+                    expect(page.locator("pre")).to_contain_text("guide create-root")
+                    expect(page.locator("pre")).to_contain_text("guide restore-root")
+                    page.get_by_label("Sicherung getrennt aufbewahrt und Wiederherstellung geprüft").check()
+                    page.get_by_role("button", name="Anforderung vorbereiten").click()
+                    page.get_by_label("Erstellung des neuen Schlüssels bestätigen").check()
+                    page.get_by_role("button", name="Anforderung erstellen").click()
+                    with page.expect_download() as csr_download:
+                        page.get_by_role("button", name="intermediate.csr herunterladen").click()
+                    assert csr_download.value.suggested_filename == "intermediate.csr"
+                    page.get_by_role("button", name="Dateien liegen bereit").click()
+                    expect(page.locator("pre")).to_contain_text("guide intermediate")
+                    page.get_by_role("button", name="Öffentliche Zertifikate übernehmen").click()
+                    page.get_by_label("Root-Zertifikat").set_input_files(
+                        dict(name="root.crt", mimeType="application/x-pem-file", buffer=pem["new_root"].encode()))
+                    expect(page.get_by_role("button", name="Zertifikate prüfen")).to_be_disabled()
+                    page.get_by_label("Signierte Zwischenstelle").set_input_files(
+                        dict(name="intermediate.crt", mimeType="application/x-pem-file", buffer=pem["intermediate"].encode()))
+                    state["root_changed"] = True
+                    page.get_by_role("button", name="Zertifikate prüfen").click()
+                    expect(page.get_by_text("Vertrauen auf den Geräten vorbereiten")).to_be_visible()
+                    with page.expect_download() as root_download:
+                        page.get_by_role("button", name="Neue Root herunterladen").click()
+                    assert Path(root_download.value.path()).read_text() == pem["new_root"]
+                    page.get_by_role("button", name="Zur Sicherung").click()
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
+                    # A dashboard restart while rechecking the saved plan must
+                    # not send the user back to the offline CA selection.
+                    state["fail"] = "/api/pki/plan"
+                    page.reload()
+                    expect(page.get_by_text("Gespeicherter Stand bleibt erhalten")).to_be_visible(timeout=15000)
+                    assert page.evaluate("JSON.parse(localStorage.getItem('hnc-ca-renewal-v1')).step") == 3
+                    state["fail"] = None
+                    expect(page.get_by_role("heading", name="Sicherung und Rückweg")).to_be_visible(timeout=15000)
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
+                    page.get_by_role("button", name="Ausgangssicherung aktualisieren").click()
+                    page.get_by_label("Ich bestätige das kurze Anhalten der Dienste.").check()
+                    page.get_by_role("button", name="Neue Sicherung erstellen").click()
+                    page.get_by_label("Sicherung heruntergeladen").click()
+                    page.get_by_label("Prüfnachweis auswählen").set_input_files(
+                        dict(name="dashboard-nachweis.json", mimeType="application/json", buffer=json.dumps(bundle).encode()))
+                    page.get_by_label("Alten Plan ersetzen und seine Freigabe aufheben", exact=False).check()
+                    page.get_by_role("button", name="Ausgangssicherung übernehmen").click()
+                    expect(page.get_by_role("heading", name="Sicherung und Rückweg")).to_be_visible()
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
+                    expect(page.get_by_label("Vorhandenen Plan ersetzen und seine Freigabe aufheben")).not_to_be_checked()
+                    page.get_by_label("Vorhandenen Plan ersetzen und seine Freigabe aufheben").check()
+                    page.get_by_role("button", name="Sicherung prüfen und Plan vorbereiten").click()
+                    expect(page.get_by_role("button", name="Erneuerung starten")).to_be_disabled()
+                    page.get_by_label("Ich bestätige die angezeigten Auswirkungen").check()
+                    page.get_by_label("Neue Root auf betroffenen Geräten installiert").check()
+                    state["lose_start"] = True
+                    state["fail"] = "/api/pki/progress"
+                    with page.expect_response("**/api/pki/execute") as start_response:
+                        page.get_by_role("button", name="Erneuerung starten").click()
+                    assert start_response.value.status == 503
+                    page.reload()
+                    expect(page.get_by_text("Verbindung zur Fortschrittsanzeige unterbrochen.", exact=False)).to_be_visible(timeout=15000)
+                    expect(page.locator(".renewal-step.done")).to_have_count(0)
+                    state["phase"] = "renewing"
+                    state["fail"] = None
+                    expect(page.locator(".renewal-step.current")).to_contain_text("Dienstzertifikate erneuern", timeout=12000)
+                    expect(page.locator(".renewal-step.current .renewal-spin")).to_be_visible()
+                    expect(page.locator(".activity-notice")).not_to_be_visible()
+                    expect(page.get_by_label("Geprüfte Dienstzertifikate")).to_have_attribute("max", "3")
+                    state["fail"] = "/api/infrastructure"
+                    state["phase"] = "completed"
+                    expect(page.get_by_text("Abschlussprüfung läuft", exact=True)).to_be_visible(timeout=12000)
+                    expect(page.locator(".renewal-step.done")).to_have_count(3)
+                    expect(page.locator(".renewal-step.current")).to_contain_text("Abschlussprüfung")
+                    expect(page.get_by_text("Automatischer Prüfversuch 2 von 10", exact=False)).to_be_visible(timeout=10000)
+                    state["fail"] = None
+                    expect(page.get_by_text("Die Umstellung wurde abgeschlossen.", exact=False)).to_be_visible(timeout=20000)
+                    expect(page.locator(".renewal-step.done")).to_have_count(4)
+                    assert state["calls"].count(("POST", "/api/pki/execute")) == 1
+                    assert not errors, repr(errors)
+                    browser.close()
+                    print("FULL_WIZARD_BROWSER_OK", flush=True)
+                    return
+                expect(page.get_by_text("Geschützte CA-Verwaltung noch nicht eingerichtet")).to_be_visible()
+                page.get_by_role("link", name="Einrichtung starten").click()
+                expect(page.get_by_role("region", name="Geführte CA-Einrichtung")).to_be_visible()
+                page.get_by_role("button", name="Zurück zur Vertrauensstelle").click()
+                page.get_by_role("link", name="Dashboard", exact=True).click()
                 passed("Anmeldung, Fehler und Dashboard")
                 for name in ("Dienstzertifikate", "Vertrauensstelle", "Automatische Erneuerung"):
                     page.locator(".overview-card").filter(has=page.get_by_text(name, exact=True)).click()
@@ -187,8 +406,117 @@ def main():
                 page.get_by_role("link", name="Vertrauensstelle (CA)").click()
                 expect(page.get_by_text("Alle Systeme in Ordnung")).to_be_visible()
                 page.get_by_role("button", name="Überprüfen", exact=True).click()
+                state["phase"] = "unavailable"
+                page.get_by_role("button", name="Überprüfen", exact=True).click()
+                page.get_by_role("button", name="Geschützte CA-Verwaltung einrichten").click()
+                expect(page.get_by_text("Programme vor dem Start vorbereiten")).to_be_visible()
+                page.get_by_label("Betriebssystem deines Rechners").select_option("macOS")
+                expect(page.get_by_text("brew install age openssl@3 python", exact=False)).to_be_visible()
+                expect(page.get_by_role("button", name="Einrichtung starten")).to_be_disabled()
+                page.get_by_label("Die Programme sind auf meinem Rechner bereit.").check()
+                page.get_by_role("button", name="Einrichtung starten").click()
+                expect(page.get_by_text("Der geschützte Einrichtungsdienst ist noch nicht aktiv.", exact=False)).to_be_visible()
+                state["setup_status"] = dict(service="active", configuration="missing", stage="missing")
+                page.get_by_role("button", name="Erneut prüfen").click()
+                page.get_by_role("button", name="Zur Datensicherung").click()
+                # Restart while the backup is running, then reopen the same wizard.
+                state["backup_phase"] = "copying"
+                state["backup_recipient"] = "age1" + "a"*58
+                page.reload()
+                expect(page.get_by_text("CA-Daten werden kopiert. Proxy und DNS bleiben erreichbar.")).to_be_visible(timeout=15000)
+                state["fail"] = "/api/pki/wizard-backup-status"
+                expect(page.get_by_text("Verbindung unterbrochen. Der Assistent wartet auf die Dienste", exact=False)).to_be_visible(timeout=15000)
+                state["fail"] = None
+                state.pop("backup_recipient", None)
+                state["backup_phase"] = "idle"
+                expect(page.get_by_text("Wähle zuerst deine Sicherungsschlüssel", exact=False)).to_be_visible(timeout=15000)
+                passed("Wizard nach Neustart und Browser-Neuladen fortgesetzt")
+                # A ready host backup must never silently fill the public key.
+                state["backup_phase"] = "ready"
+                state["backup_recipient"] = "age1" + "b"*58
+                page.reload()
+                expect(page.get_by_text("Auf dem Host liegt bereits eine Sicherung.", exact=False)).to_be_visible()
+                expect(page.get_by_label("Öffentlichen Schlüssel hier einfügen")).to_have_value("")
+                expect(page.get_by_role("link", name="Verschlüsselte Sicherung herunterladen")).to_have_count(0)
+                state["backup_phase"] = "idle"
+                state.pop("backup_recipient", None)
+                page.reload()
+                expect(page.get_by_role("button", name="Sicherungsschlüssel vorbereiten")).to_be_visible()
+                passed("Gespeicherter öffentlicher Schlüssel wird nicht automatisch übernommen")
+                page.get_by_role("button", name="Sicherungsschlüssel vorbereiten").click()
+                page.get_by_role("button", name="Nein, erstmals einrichten").click()
+                for platform in ("macOS", "Windows", "Linux"):
+                    page.get_by_role("button", name=platform, exact=True).click()
+                    expect(page.get_by_text("Werkzeug herunterladen", exact=True)).to_be_visible()
+                    with page.expect_download() as kit:
+                        page.get_by_role("link", name="Prüfwerkzeug herunterladen").click()
+                    assert kit.value.suggested_filename == "hnc-pruefung.pyz"
+                    assert kit.value.failure() is None
+                    import zipfile
+                    with zipfile.ZipFile(kit.value.path()) as archive:
+                        assert archive.testzip() is None
+                        assert {"__main__.py", "hnc-backup-pruefen.py", "pki-snapshot-backup.py"}.issubset(archive.namelist())
+                    page.get_by_role("button", name="Weiter", exact=True).click()
+                    expect(page.get_by_text("Passenden öffentlichen Schlüssel anzeigen")).to_be_visible()
+                    expect(page.locator("section.ca-source pre").last).to_contain_text("setup-keys --mode new")
+                    page.get_by_role("button", name="Zurück", exact=True).click()
+                    page.get_by_role("button", name="Zurück", exact=True).click()
+                page.get_by_role("button", name="Schlüsselhilfe schließen").click()
+                recipient = "age1" + "a"*58
+                page.get_by_text("Ich habe eine öffentliche Schlüsseldatei").click()
+                page.get_by_label("Öffentliche Schlüsseldatei (backup-recipient.txt)").set_input_files(
+                    dict(name="backup-recipient.txt", mimeType="text/plain", buffer=recipient.encode()))
+                page.get_by_label("Ich bestätige das kurze Anhalten der Dienste.").check()
+                state["fail"] = "/api/pki/wizard-backup-start"
+                page.get_by_role("button", name="Sicherung erstellen und prüfen").click()
+                expect(page.get_by_text("Die Sicherung wurde nicht gestartet.", exact=False)).to_be_visible()
+                state["fail"] = None
+                page.get_by_role("button", name="Sicherung erstellen und prüfen").click()
+                page.get_by_role("link", name="Verschlüsselte Sicherung herunterladen").wait_for()
+                expect(page.get_by_text("Archiv und passenden privaten Schlüssel getrennt sicher aufbewahren.", exact=False)).to_be_visible()
+                page.get_by_label("Öffentliche Schlüsseldatei (backup-recipient.txt)").set_input_files(
+                    dict(name="anderer.txt", mimeType="text/plain", buffer=("age1" + "c"*58).encode()))
+                expect(page.get_by_text("Die vorhandene Sicherung gehört zu einem anderen Schlüssel.", exact=False)).to_be_visible()
+                page.get_by_label("Öffentliche Schlüsseldatei (backup-recipient.txt)").set_input_files(
+                    dict(name="backup-recipient.txt", mimeType="text/plain", buffer=recipient.encode()))
+                page.get_by_label("Ich habe diese Sicherung heruntergeladen.").check()
+                page.get_by_role("button", name="Sicherung prüfen", exact=True).click()
+                page.get_by_role("button", name="Ich brauche den Nachweis").click()
+                page.get_by_role("button", name="macOS", exact=True).click()
+                page.locator("section.ca-source").get_by_role("button", name="Weiter", exact=True).click()
+                expect(page.get_by_text("Passende Schlüssel automatisch finden")).to_be_visible()
+                receipt = dict(record=dict(version=1, check="age-manifest", archive_sha256="a"*64,
+                    root_sha256="A"*64, file_count=1, verified_at=123), signature="YWJj")
+                pub = subprocess.check_output(["openssl", "pkey", "-in", str(temp / "root.key"), "-pubout"])
+                bundle = dict(version=1, receipt=receipt, public_key=pub.decode())
+                page.get_by_label("Dashboard-Nachweis (dashboard-nachweis.json)").set_input_files(
+                    dict(name="dashboard-nachweis.json", mimeType="application/json", buffer=json.dumps(bundle).encode()))
+                page.get_by_role("button", name="Nachweis und Plan prüfen").click()
+                page.get_by_label("Fingerabdruck vom getrennten Prüfsystem eingeben").fill("b"*64)
+                page.get_by_label("Die Fingerabdrücke stimmen überein.").check()
+                page.get_by_role("button", name="Installation vorbereiten").click()
+                page.get_by_label("Ich möchte die geschützten Wartungsdienste aktivieren.").check()
+                page.get_by_role("button", name="Wartung aktivieren").click()
+                state["setup_status"] = dict(service="active", configuration="present", socket="active", recovery="enabled")
+                page.get_by_role("button", name="Einrichtung überprüfen").click()
+                expect(page.get_by_text("Einrichtung abgeschlossen")).to_be_visible()
+                if args.setup_only:
+                    browser.close()
+                    print("SETUP_KEY_UX_OK", flush=True)
+                    return
+                page.get_by_role("button", name="Zur Vertrauensstelle", exact=True).click()
+                page.get_by_role("link", name="Dashboard", exact=True).click()
+                expect(page.get_by_text("Geschützte CA-Verwaltung noch nicht eingerichtet")).to_have_count(0)
+                expect(page.get_by_text("Einrichtung noch nicht abgeschlossen")).to_have_count(0)
+                page.get_by_role("link", name="Vertrauensstelle (CA)").click()
+                passed("Geschützte CA-Einrichtung, Datei-Prüfung und Aktivierung")
                 cards = page.locator(".ca-cert-card")
                 expect(cards).to_have_count(2)
+                page.wait_for_function("""() => {
+                  const cards = [...document.querySelectorAll('.ca-cert-card')];
+                  return cards.length === 2 && cards.every(c => c.querySelector('.ca-cert-badge')?.textContent.includes('Gültig')) &&
+                    Math.abs(cards[0].getBoundingClientRect().height - cards[1].getBoundingClientRect().height) < 2;
+                }""")
                 cards.nth(0).get_by_role("button", name="Technische Details").click()
                 expect(cards.nth(0).get_by_role("button", name="Fingerabdruck kopieren")).to_be_visible()
                 cards.nth(0).get_by_role("button", name="Fingerabdruck kopieren").click()
@@ -196,6 +524,7 @@ def main():
                 cards.nth(1).get_by_role("button", name="Technische Details").click()
                 expect(cards.nth(0).get_by_role("button", name="Technische Details")).to_have_attribute("aria-expanded", "false")
                 for index, role in enumerate(("root", "intermediate")):
+                    expect(cards.nth(index).locator(".download-hint")).to_have_count(0)
                     with page.expect_download() as download:
                         cards.nth(index).get_by_role("button", name="Zertifikat herunterladen").click()
                     assert Path(download.value.path()).read_text() == pem[role]
@@ -205,6 +534,47 @@ def main():
                 expect(cards.nth(0)).to_contain_text("Download nicht möglich")
                 state["bad_download"] = False
                 passed("CA-Karten, Details, Kopieren und beide Downloads")
+                state["setup_missing"] = True
+                page.get_by_role("button", name="Überprüfen", exact=True).click()
+                expect(page.get_by_text("Einrichtung prüfen", exact=True)).to_be_visible()
+                page.get_by_role("button", name="Neue Vertrauensstelle einrichten", exact=False).click()
+                expect(page.get_by_text("Einrichtung auf dem Host starten")).to_be_visible()
+                page.get_by_role("button", name="Zurück", exact=True).click()
+                page.get_by_role("button", name="Vorhandene Dienste verwenden", exact=False).click()
+                expect(page.get_by_text("Bestehende Dienste verbinden")).to_be_visible()
+                state["setup_missing"] = False
+                page.get_by_role("button", name="Überprüfen", exact=True).click()
+                expect(page.get_by_text("Alle Systeme in Ordnung")).to_be_visible()
+                page.get_by_text("Geräten der Root-CA vertrauen lassen", exact=True).click()
+                for platform in ("macOS", "Windows", "Debian / Ubuntu"):
+                    page.get_by_role("button", name=platform, exact=True).click()
+                    page.get_by_role("button", name="Weiter", exact=True).click()
+                    page.get_by_role("button", name="Weiter", exact=True).click()
+                    page.get_by_role("button", name="Fertig", exact=True).click()
+                page.get_by_text("Geräten der Root-CA vertrauen lassen", exact=True).click()
+                page.get_by_text("Weitere Wartungsanleitungen", exact=True).click()
+                expect(page.locator(".ca-help-topics .ca-action")).to_have_count(2)
+                for topic in ("Dienstzertifikate aktualisieren",
+                              "Software aktualisieren"):
+                    page.locator(".ca-help-topics .ca-action").filter(has_text=topic).click()
+                    page.get_by_role("button", name="Weiter", exact=True).click()
+                    if topic == "Software aktualisieren":
+                        page.get_by_role("button", name="Weiter", exact=True).click()
+                        expect(page.get_by_text("Debian mit compose.lan.yaml")).to_be_visible()
+                        page.get_by_text("Debian mit compose.lan.yaml").click()
+                        expect(page.get_by_text("sudo docker compose -f compose.yaml", exact=False)).to_be_visible()
+                    page.get_by_role("button", name="Zurück", exact=True).last.click()
+                    page.get_by_role("button", name="Alle Anleitungen").click()
+                page.get_by_text("Weitere Wartungsanleitungen", exact=True).click()
+                passed("Gerätevertrauen und Wartungsanleitungen")
+                page.get_by_role("button", name="Root-CA verlängern").click()
+                expect(page.get_by_role("heading", name="Root-CA verlängern")).to_be_visible()
+                page.get_by_role("button", name="Voraussetzungen prüfen").click()
+                expect(page.get_by_text("Root-Verlängerung vorbereiten")).to_be_visible()
+                expect(page.get_by_label("Vorhaben")).to_have_count(0)
+                page.get_by_role("button", name="Zurück", exact=True).click()
+                page.get_by_role("button", name="Zurück zur Vertrauensstelle").click()
+                passed("Geführte Root-Verlängerung")
                 page.get_by_role("button", name="Zertifikatsinfrastruktur überprüfen").click()
                 page.get_by_role("button", name="Prüfung starten").click()
                 expect(page.get_by_text("Ergebnis der Überprüfung")).to_be_visible()
@@ -216,6 +586,11 @@ def main():
                     page.get_by_label("Rechner").select_option(label=os_name)
                     page.get_by_role("button", name="Werkzeuge vorbereiten").click()
                     expect(page.get_by_text("Werkzeuge auf dem Signierrechner")).to_be_visible()
+                    if os_name == "Linux":
+                        page.reload()
+                        expect(page.get_by_text("Werkzeuge auf dem Signierrechner")).to_be_visible()
+                        expect(page.locator(".ca-step-progress")).to_have_count(1)
+                        expect(page.get_by_label("Betriebssystem")).to_have_count(0)
                     for copy in page.get_by_role("button", name="Befehle kopieren").all():
                         copy.click()
                     with page.expect_download() as d:
@@ -233,6 +608,7 @@ def main():
                 with page.expect_download() as d:
                     page.get_by_role("button", name="intermediate.csr herunterladen").click()
                 assert d.value.suggested_filename == "intermediate.csr"
+                expect(page.get_by_text("Die Anforderung wird im nächsten Schritt mit der Offline-Root signiert.")).to_be_visible()
                 page.get_by_role("button", name="Dateien liegen bereit").click()
                 page.get_by_role("button", name="Öffentliche Zertifikate übernehmen").click()
                 page.locator('input[type=file]').set_input_files(dict(name="intermediate.crt", mimeType="application/x-pem-file", buffer=pem["intermediate"].encode()))
@@ -244,30 +620,41 @@ def main():
                 page.get_by_role("button", name="Sicherung prüfen und Plan vorbereiten").click()
                 expect(page.get_by_role("button", name="Erneuerung starten")).to_be_disabled()
                 page.get_by_label("Ich bestätige die angezeigten Auswirkungen").check()
-                page.get_by_role("button", name="Erneuerung starten").click()
-                expect(page.get_by_text("Erneuerung läuft", exact=True)).to_be_visible(timeout=5000)
-                page.get_by_role("button", name="Status aktualisieren").click()
+                before = state["calls"].count(("POST", "/api/pki/execute"))
+                state["lose_start"] = True
+                with page.expect_response(lambda r: r.url.endswith("/api/pki/execute")) as started:
+                    page.get_by_role("button", name="Erneuerung starten").click()
+                assert started.value.status == 503
+                expect(page.locator(".renewal-status")).to_contain_text("Verbindung wird wiederhergestellt", timeout=5000)
+                page.reload()
                 expect(page.get_by_text("Die Umstellung wurde abgeschlossen.", exact=False)).to_be_visible(timeout=15000)
+                assert state["calls"].count(("POST", "/api/pki/execute")) == before + 1
                 page.get_by_role("button", name="Zurück zur Übersicht").click()
                 passed("Zwischenstelle, Offline-Anleitungen, CSR, Sicherung und simulierte Ausführung")
                 page.get_by_role("button", name="Gesamte Infrastruktur erneuern").click()
                 page.get_by_label("Bereits vorbereitete Zertifikate importieren").check()
                 page.get_by_role("button", name="Voraussetzungen prüfen").click()
-                expect(page.locator('input[type=file]')).to_have_count(2)
+                expect(page.locator('input[type=file]')).to_have_count(1)
                 state["root_changed"] = True
                 page.locator('input[type=file]').nth(0).set_input_files(dict(name="secret.key", mimeType="text/plain", buffer=b"-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----"))
-                expect(page.get_by_role("alert")).to_contain_text("Schlüsseldateien")
-                for index, role in enumerate(("new_root", "intermediate")):
-                    page.locator('input[type=file]').nth(index).set_input_files(dict(name=role + ".crt", mimeType="application/x-pem-file", buffer=pem[role].encode()))
+                expect(page.get_by_role("alert")).to_contain_text("privaten Schlüssel")
+                page.locator('input[type=file]').set_input_files(dict(name="root.crt", mimeType="application/x-pem-file", buffer=pem["new_root"].encode()))
+                page.get_by_role("button", name="Zur Zwischenstelle").click()
+                page.locator('input[type=file]').set_input_files(dict(name="intermediate.crt", mimeType="application/x-pem-file", buffer=pem["intermediate"].encode()))
                 page.get_by_role("button", name="Zertifikate und Dienste prüfen").click()
                 expect(page.get_by_text("Die Root ändert sich.", exact=False)).to_be_visible()
                 page.get_by_role("button", name="Zur Sicherung").click()
                 page.get_by_label("Vorhandenen Plan ersetzen und seine Freigabe aufheben").check()
                 state["fail"] = "/api/pki/prepare"
                 page.get_by_role("button", name="Sicherung prüfen und Plan vorbereiten").click()
-                expect(page.get_by_role("alert")).to_contain_text("Testdienst nicht erreichbar")
+                expect(page.get_by_role("alert")).to_contain_text("Testdienst nicht erreichbar", timeout=20000)
                 state["fail"] = None
+                state["lose_prepare"] = True
                 page.get_by_role("button", name="Sicherung prüfen und Plan vorbereiten").click()
+                expect(page.get_by_text("Der Host prüft die Sicherung und bereitet den Plan vor.")).to_be_visible()
+                page.reload()
+                state["fail"] = None
+                expect(page.get_by_role("button", name="Erneuerung starten")).to_be_visible(timeout=20000)
                 expect(page.get_by_role("button", name="Erneuerung starten")).to_be_disabled()
                 page.get_by_label("Ich bestätige die angezeigten Auswirkungen").check()
                 expect(page.get_by_role("button", name="Erneuerung starten")).to_be_disabled()
@@ -290,11 +677,22 @@ def main():
                 page.get_by_role("button", name="Zurück zur Übersicht").click()
                 page.get_by_role("button", name="Gesamte Infrastruktur erneuern").click()
                 page.get_by_role("button", name="Voraussetzungen prüfen").click()
+                expect(page.get_by_label("Vorhaben")).to_have_value("rotate")
+                expect(page.get_by_label("Vorhaben").locator('option[value="intermediate"]')).to_have_count(0)
                 for purpose in ("renew", "rotate", "setup"):
                     page.get_by_label("Vorhaben").select_option(purpose)
                     page.get_by_role("button", name="Werkzeuge vorbereiten").click()
                     page.get_by_role("button", name="Zum Root-Zertifikat").click()
                     expect(page.get_by_role("button", name="Anforderung vorbereiten")).to_be_disabled()
+                    if purpose == "renew":
+                        page.reload()
+                        expect(page.get_by_role("heading", name="Gesamte Infrastruktur erneuern")).to_be_visible()
+                        expect(page.get_by_label("Wo möchtest du beginnen?")).to_be_visible()
+                        assert sum(t.count("guide renew-root") for t in page.locator("pre").all_text_contents()) == 1
+                        page.get_by_label("Wo möchtest du beginnen?").select_option("restore")
+                        expect(page.locator("pre").last).not_to_contain_text("guide renew-root")
+                    if purpose == "rotate":
+                        expect(page.locator("pre").last).to_contain_text("guide create-root")
                     for copy in page.get_by_role("button", name="Befehle kopieren").all():
                         copy.click()
                     page.get_by_label("Sicherung getrennt aufbewahrt und Wiederherstellung geprüft").check()
@@ -305,9 +703,10 @@ def main():
                 page.get_by_role("button", name="Zurück zur Vertrauensstelle").click()
                 page.get_by_role("button", name="Bestehende CA-Zertifikate übernehmen").click()
                 page.get_by_role("button", name="Voraussetzungen prüfen").click()
-                expect(page.locator('input[type=file]')).to_have_count(2)
-                for index, role in enumerate(("root", "intermediate")):
-                    page.locator('input[type=file]').nth(index).set_input_files(dict(name=role + ".crt", mimeType="application/x-pem-file", buffer=pem[role].encode()))
+                expect(page.locator('input[type=file]')).to_have_count(1)
+                page.locator('input[type=file]').set_input_files(dict(name="root.crt", mimeType="application/x-pem-file", buffer=pem["root"].encode()))
+                page.get_by_role("button", name="Zur Zwischenstelle").click()
+                page.locator('input[type=file]').set_input_files(dict(name="intermediate.crt", mimeType="application/x-pem-file", buffer=pem["intermediate"].encode()))
                 page.get_by_role("button", name="Zertifikate und Dienste prüfen").click()
                 page.get_by_role("button", name="Zur Sicherung").click()
                 page.get_by_label("Vorhandenen Plan ersetzen und seine Freigabe aufheben").check()

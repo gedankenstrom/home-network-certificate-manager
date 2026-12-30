@@ -43,7 +43,7 @@ test("missing CA data disables downloads", () => {
 test("separate renewal explains unchanged root", () => {
   const html = render(CaRenewalWizard, { mode: "intermediate", current: null, counts: null, onClose() {} });
   assert.match(html, /Root bleibt erhalten/);
-  assert.match(html, /Schritt 1 von 8/);
+  assert.match(html, /Schritt 1 von 13/);
   assert.match(html, /Voraussetzungen prüfen/);
 });
 test("full renewal and read-only check have distinct introductions", () => {
