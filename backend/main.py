@@ -49,7 +49,7 @@ CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
-APP_VERSION = "0.7.0-rc.3"
+APP_VERSION = "0.7.0"
 
 app = FastAPI(
     title="Home Network Certificate Manager",

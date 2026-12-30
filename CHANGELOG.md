@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.7.0 – Stabil
+
+- Stabile Veröffentlichung der geführten CA-Verwaltung nach dem
+  erfolgreichen Neuinstallationstest von rc.3.
+- Versionsangaben und Portainer-Vorgaben auf v0.7.0 gesetzt.
+
+Siehe [Release Notes](docs/release-notes-v0.7.0.md).
+
 ## v0.7.0-rc.3 – Release Candidate
 
 - CA-Wizard behält den gespeicherten Schritt bei vorübergehend fehlgeschlagener
