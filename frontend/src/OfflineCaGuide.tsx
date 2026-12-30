@@ -2,7 +2,6 @@ import { useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { PublicCertificateInput } from "./PublicCertificateInput";
 import { DownloadHint } from "./DownloadHint";
-import { validatePublicFile } from "./publicFiles";
 
 export type OfflineOS = "macOS" | "Windows" | "Linux";
 export type Purpose = "intermediate" | "renew" | "rotate" | "setup";
@@ -39,24 +38,6 @@ export function OfflineCaGuide(p: Props) {
   const [downloading, setDownloading] = useState(false);
   const [toolMessage, setToolMessage] = useState("");
   const [rootStage, setRootStage] = useState<"create" | "backup" | "restore">("create");
-  const [fileError, setFileError] = useState("");
-  async function selectPublicPair(files: FileList | null) {
-    setFileError("");
-    p.onRead(undefined, "root"); p.onRead(undefined, "intermediate");
-    if (!files) return;
-    const pair = Array.from(files);
-    const root = pair.find(f => ["root.crt", "renewed-root.crt"].includes(f.name));
-    const intermediate = pair.find(f => f.name === "intermediate.crt");
-    if (pair.length !== 2 || !root || !intermediate) {
-      setFileError("Wähle genau root.crt (oder renewed-root.crt) und intermediate.crt. Bei anderen Namen nutze die Einzelauswahl."); return;
-    }
-    try {
-      for (const file of pair) {
-        if (file.size > 16384 || validatePublicFile(await file.text(), "certificate")) throw Error();
-      }
-      p.onRead(root, "root"); p.onRead(intermediate, "intermediate");
-    } catch { setFileError("Nur einzelne öffentliche PEM-Zertifikate auswählen. Private Schlüssel bleiben auf dem Signierrechner."); }
-  }
   async function downloadTool() {
     if (downloading) return;
     setDownloading(true); setToolMessage("");
@@ -99,7 +80,7 @@ export function OfflineCaGuide(p: Props) {
       <p>Die Root wird bewusst außerhalb des Managers erstellt. Ein kompromittierter Manager könnte sonst den Schlüssel während der Erstellung kopieren. Der laufende Dienst benötigt ihn nicht.</p>
       <label>Rechner <select value={os} onChange={e => p.onOS(e.target.value as OfflineOS)}>
         <option>macOS</option><option>Windows</option><option>Linux</option></select></label>
-      {!p.fixedPurpose && <label>Vorhaben <select value={purpose} onChange={e => { p.onPurposeChange(e.target.value as Purpose); setRootDownloaded(false); setRootStage("create"); setFileError(""); }}>
+      {!p.fixedPurpose && <label>Vorhaben <select value={purpose} onChange={e => { p.onPurposeChange(e.target.value as Purpose); setRootDownloaded(false); setRootStage("create"); }}>
         {p.intermediateOnly && <option value="intermediate">Nur die Zwischenstelle erneuern</option>}
         {!p.intermediateOnly && <><option value="renew">Root mit bestehendem Schlüssel verlängern</option>
           <option value="rotate">Root und Schlüssel wechseln</option>
@@ -188,26 +169,16 @@ export function OfflineCaGuide(p: Props) {
       <p>Prüfe den Ursprung der Anforderung. Führe den Befehl im Ordner mit Root, Schlüssel, Werkzeug und Anforderung aus. Die Passphrase nur am Signierrechner eingeben.</p>
       <p>1825 Tage sind ein Beispiel. Die Laufzeit muss innerhalb der Root-Laufzeit liegen. Das Werkzeug prüft dies vor der Ausgabe.</p>
       {block("sign", sign)}
-      <p>Es entsteht <code>intermediate.crt</code>. Übertrage ausschließlich dieses Zertifikat und <code>{rootFile}</code> zum Dashboard.</p>
+      <p>Es entsteht <code>intermediate.crt</code>. Im nächsten Schritt wählst du dieses Zertifikat und <code>{rootFile}</code> aus deinem Arbeitsordner aus.</p>
       {next("Öffentliche Zertifikate übernehmen", 5)}
     </>}
     {step === 5 && <>
       <h3>Öffentliche Zertifikate auswählen</h3>
-      <p>Nur Zertifikate im PEM-Format auswählen. Schlüsseldateien und Passphrasen dürfen niemals hochgeladen werden.</p>
-      {p.streamlined && !p.intermediateOnly ? <>
-        <label className="setup-field">Beide öffentlichen Zertifikate auswählen
-          <input type="file" multiple accept=".crt,.pem,.cer" onChange={e => void selectPublicPair(e.target.files)} />
-        </label>
-        {p.rootReady && p.intermediateReady && <p role="status">Beide öffentlichen Zertifikate ausgewählt.</p>}
-        {fileError && <p role="alert" className="ca-alert">{fileError}</p>}
-        <details><summary>Einzeln auswählen</summary>
-          <PublicCertificateInput label="Root-Zertifikat" hint={rootFile} ready={p.rootReady} onRead={file => p.onRead(file, "root")} />
-          <PublicCertificateInput label="Signierte Zwischenstelle" hint="intermediate.crt" ready={p.intermediateReady} onRead={file => p.onRead(file, "intermediate")} />
-        </details>
-      </> : <>
-        {!p.intermediateOnly && <PublicCertificateInput label="Root-Zertifikat" hint={rootFile} ready={p.rootReady} onRead={file => p.onRead(file, "root")} />}
-        <PublicCertificateInput label="Signierte Zwischenstelle" hint="intermediate.crt" ready={p.intermediateReady} onRead={file => p.onRead(file, "intermediate")} />
-      </>}
+      <p>Wähle die öffentlichen Dateien aus dem Arbeitsordner <code>{folder}</code> einzeln aus.
+        Falls der Signierrechner ein anderes Gerät ist, übertrage nur diese Zertifikate auf den Rechner mit dem Browser.</p>
+      <p>Private Schlüssel (.key) und Passphrasen bleiben auf dem Signierrechner.</p>
+      {!p.intermediateOnly && <PublicCertificateInput label="Root-Zertifikat" hint={rootFile} ready={p.rootReady} onRead={file => p.onRead(file, "root")} />}
+      <PublicCertificateInput label="Signierte Zwischenstelle" hint="intermediate.crt" ready={p.intermediateReady} onRead={file => p.onRead(file, "intermediate")} />
       <p>Der Manager prüft die Kette und den passenden Schlüssel vor der Freigabe. Die Dienste bleiben bis zur Bestätigung unverändert.</p>
       <button className="primary-button" disabled={p.busy || !p.rootReady || !p.intermediateReady} onClick={p.onValidate}>{p.busy ? <><LoaderCircle className="renewal-spin" size={16}/> Zertifikate werden geprüft …</> : "Zertifikate prüfen"}</button>
     </>}

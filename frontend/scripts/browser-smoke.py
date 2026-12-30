@@ -229,6 +229,15 @@ def main():
                     page.get_by_role("link", name="Vertrauensstelle (CA)").click()
                     expect(page.get_by_text("Der gespeicherte Entwurf gehört zu einer anderen Root-CA.")).to_be_visible()
                     expect(page.get_by_role("heading", name="Was möchtest du tun?")).to_be_visible()
+                    cards = page.locator(".ca-cert-card")
+                    expect(cards).to_have_count(2)
+                    closed_height = cards.nth(1).bounding_box()["height"]
+                    assert abs(cards.nth(0).bounding_box()["height"] - closed_height) < 1
+                    cards.nth(0).get_by_role("button", name="Technische Details").click()
+                    assert cards.nth(1).bounding_box()["height"] <= closed_height
+                    assert cards.nth(0).bounding_box()["height"] > closed_height
+                    cards.nth(0).get_by_role("button", name="Technische Details").click()
+                    assert abs(cards.nth(0).bounding_box()["height"] - cards.nth(1).bounding_box()["height"]) < 1
                     draft["previous"]["root"] = root["fingerprint"]
                     page.evaluate("draft => localStorage.setItem('hnc-ca-renewal-v1', JSON.stringify(draft))", draft)
                     page.reload()
@@ -316,9 +325,11 @@ def main():
                     page.get_by_role("button", name="Dateien liegen bereit").click()
                     expect(page.locator("pre")).to_contain_text("guide intermediate")
                     page.get_by_role("button", name="Öffentliche Zertifikate übernehmen").click()
-                    pair = page.get_by_label("Beide öffentlichen Zertifikate auswählen")
-                    pair.set_input_files([dict(name="root.crt", mimeType="application/x-pem-file", buffer=pem["new_root"].encode()),
-                                          dict(name="intermediate.crt", mimeType="application/x-pem-file", buffer=pem["intermediate"].encode())])
+                    page.get_by_label("Root-Zertifikat").set_input_files(
+                        dict(name="root.crt", mimeType="application/x-pem-file", buffer=pem["new_root"].encode()))
+                    expect(page.get_by_role("button", name="Zertifikate prüfen")).to_be_disabled()
+                    page.get_by_label("Signierte Zwischenstelle").set_input_files(
+                        dict(name="intermediate.crt", mimeType="application/x-pem-file", buffer=pem["intermediate"].encode()))
                     state["root_changed"] = True
                     page.get_by_role("button", name="Zertifikate prüfen").click()
                     expect(page.get_by_text("Vertrauen auf den Geräten vorbereiten")).to_be_visible()
@@ -327,7 +338,16 @@ def main():
                     assert Path(root_download.value.path()).read_text() == pem["new_root"]
                     page.get_by_role("button", name="Zur Sicherung").click()
                     expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
-                    page.get_by_role("button", name="Ausgangssicherung erneut aktualisieren").click()
+                    # A dashboard restart while rechecking the saved plan must
+                    # not send the user back to the offline CA selection.
+                    state["fail"] = "/api/pki/plan"
+                    page.reload()
+                    expect(page.get_by_text("Gespeicherter Stand bleibt erhalten")).to_be_visible(timeout=15000)
+                    assert page.evaluate("JSON.parse(localStorage.getItem('hnc-ca-renewal-v1')).step") == 3
+                    state["fail"] = None
+                    expect(page.get_by_role("heading", name="Sicherung und Rückweg")).to_be_visible(timeout=15000)
+                    expect(page.locator(".ca-step-progress")).to_contain_text("Schritt 9 von 13")
+                    page.get_by_role("button", name="Ausgangssicherung aktualisieren").click()
                     page.get_by_label("Ich bestätige das kurze Anhalten der Dienste.").check()
                     page.get_by_role("button", name="Neue Sicherung erstellen").click()
                     page.get_by_label("Sicherung heruntergeladen").click()

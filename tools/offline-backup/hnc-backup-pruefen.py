@@ -176,6 +176,7 @@ def key_directories():
 def key_locations():
     home = Path.home()
     return (home / "HNC-KEY-SETUP" / "Schluessel", home / "HNC-KEY-SETUP",
+            home / "HNC_BK" / "HNC-Schluessel", home / "HNC_BK",
             home / "HNC-Schluessel", home / "hnc-backup-pruefung",
             home / "Downloads" / "hnc-backup-pruefung", home / "hnc-backup-keys",
             home / "hnc-root-backup")
@@ -386,7 +387,7 @@ def guided_verify(archive=None, keys_dir=None, workspace=None):
         raise ValueError("Sicherung fehlt oder ist ein Link. Bitte die heruntergeladene .tar.age-Datei auswählen.")
     folders = [keys_dir.expanduser().absolute()] if keys_dir else key_directories()
     matches = [folder for folder in folders if folder.is_dir() and matches_archive(folder, archive)]
-    if not matches and keys_dir is None and workspace is None and sys.stdin.isatty():
+    if not matches and keys_dir is None and sys.stdin.isatty():
         print("Kein passender Schlüssel an den üblichen Orten. Wähle den ursprünglichen Schlüsselordner.")
         folder = choose_folder()
         if folder.is_dir() and matches_archive(folder, archive):

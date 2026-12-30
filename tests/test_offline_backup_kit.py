@@ -129,6 +129,19 @@ class OfflineKitTests(unittest.TestCase):
             repeated = command([sys.executable, str(workspace / 'hnc-pruefung.pyz'), 'workspace'], env=env)
             self.assertIn(b'wiederverwendet', repeated.stdout)
             self.assertEqual((workspace / 'dashboard-nachweis.json').read_bytes(), original)
+            relocated = d / 'relocated-home'
+            relocated_keys = relocated / 'HNC_BK' / 'HNC-Schluessel'
+            relocated_keys.mkdir(parents=True)
+            for name in ('backup.key', 'signing.key', 'signing.pub'):
+                shutil.copy2(d / name, relocated_keys / name)
+            (relocated / 'Downloads').mkdir()
+            shutil.copy2(d / 'snapshot.age', relocated / 'Downloads/hnc-pki-snapshot.tar.age')
+            relocated_env = dict(env, HOME=str(relocated))
+            found = command([sys.executable, str(kit), 'workspace', '--archive-sha256',
+                             receipt['record']['archive_sha256']], env=relocated_env)
+            self.assertIn(str(relocated_keys).encode(), found.stdout)
+            self.assertTrue((relocated / 'HNC-KEY-SETUP' / receipt['record']['archive_sha256'] /
+                             'dashboard-nachweis.json').is_file())
             numbered = downloads / 'hnc-pki-snapshot.tar.age-2'
             shutil.copy2(d / 'snapshot.age', numbered)
             (downloads / 'hnc-pki-snapshot.tar.age').write_bytes(b'different')

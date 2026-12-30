@@ -86,6 +86,8 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
   });
   const [proposed, setProposed] = useState(saved?.proposed ?? { root: "", intermediate: "" });
   const [hydrated, setHydrated] = useState(!saved);
+  const [restoreError, setRestoreError] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [preflight, setPreflight] = useState<{ host: boolean; backup: boolean; services: boolean; reason?: string; busy: boolean } | null>(null);
   const [result, setResult] = useState("");
   const [outcome, setOutcome] = useState<"success" | "recovered" | "failed" | "unknown">("unknown");
@@ -130,6 +132,7 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
   useEffect(() => {
     if (!saved) return;
     let cancelled = false;
+    setRestoreError(false);
     async function restore() {
       try {
         setSource(saved!.source); setManualPart(saved!.manualPart);
@@ -170,20 +173,27 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
         }
       } catch {
         if (!cancelled) {
-          setRefreshBaseline(false);
-          setStep(saved!.preparing ? 3 : 1);
-          setError(saved!.preparing ? "" : "Der gespeicherte Stand konnte noch nicht geprüft werden. Prüfe die Verbindung und fahre erneut fort.");
+          // A temporary outage must never replace the saved navigation with
+          // the first offline step. Keep the draft until it can be checked.
+          setRestoreError(true);
         }
       } finally { if (!cancelled) setHydrated(true); }
     }
     void restore();
     return () => { cancelled = true; };
-  }, [saved, mode]);
+  }, [saved, mode, restoreAttempt]);
   useEffect(() => {
-    if (hydrated && !checkOnly) saveWizard(snapshot());
+    if (hydrated && !restoreError && !checkOnly) saveWizard(snapshot());
     // Store public navigation state only. Confirmation flags are deliberately excluded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, step, offlineStep, offlinePurpose, operation, previous, proposed, platform, source, manualPart, root, intermediate, csr, issuanceId, planHash, refreshBaseline, planPending]);
+  }, [hydrated, restoreError, step, offlineStep, offlinePurpose, operation, previous, proposed, platform, source, manualPart, root, intermediate, csr, issuanceId, planHash, refreshBaseline, planPending]);
+  useEffect(() => {
+    if (!restoreError) return;
+    const timer = window.setTimeout(() => {
+      setHydrated(false); setRestoreAttempt(n => n + 1);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [restoreError, restoreAttempt]);
 
   // A lost response is resolved by reading the protected plan. Never send a
   // second prepare request automatically or restore an approval from storage.
@@ -457,6 +467,14 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
   const stage = refreshBaseline ? "Ausgangssicherung aktualisieren" : guided ? offlineStages[offlineStep] : stages[step];
   const checks = readiness?.checks.filter(c => c.status !== "manual") ?? [];
   const ready = checks.length > 0 && checks.every(c => c.status === "ok" || c.status === "not_needed");
+  if (restoreError) return <section className="ca-wizard" role="status">
+    <h3>Gespeicherter Stand bleibt erhalten</h3>
+    <p>Der Assistent konnte den Stand gerade nicht erneut prüfen. Deine bisherigen Schritte wurden nicht zurückgesetzt. Die Verbindung wird automatisch erneut geprüft. Es wird keine Umstellung gestartet.</p>
+    <button className="primary-button" onClick={() => {
+      setHydrated(false); setRestoreError(false); setRestoreAttempt(n => n + 1);
+    }}>Verbindung erneut prüfen</button>
+    <button className="text-button" onClick={onSuspend}>Zurück zur Vertrauensstelle</button>
+  </section>;
   if (!hydrated) return <section className="ca-wizard" role="status">
     <div className="renewal-auto"><LoaderCircle className="renewal-spin" size={18} aria-hidden="true"/> Gespeicherter Stand wird geprüft …</div>
   </section>;

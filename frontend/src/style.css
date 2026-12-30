@@ -352,6 +352,7 @@ progress { width: 100%; accent-color: #69d6a0; }
 .ca-status p, .ca-alert p { margin: 5px 0 0; }
 .ca-status p, .ca-expiry small, .ca-domain-note, .ca-action small, .ca-wizard-content p { color: #aebdd0; font-size: 14px; line-height: 1.55; }
 .ca-expiries { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 12px; }
+.ca-expiries:has(.ca-cert-detail-toggle[aria-expanded="true"]) { align-items: start; }
 .ca-expiry { display: grid; gap: 7px; padding: 17px; border: 1px solid #30445d; border-radius: 12px; background: #172437; }
 .ca-expiry span { color: #b6c6d9; font-size: 14px; }
 .ca-expiry strong { font-size: 22px; }
