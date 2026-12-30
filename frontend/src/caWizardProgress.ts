@@ -13,6 +13,19 @@ export type WizardProgress = {
 };
 const key = "hnc-ca-renewal-v1";
 export const digest = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+export type HostExecution = { phase: string; plan_sha256?: string };
+export const isRunningPhase = (phase?: string) =>
+  ["preparing", "ready", "switching", "renewing", "verifying", "recovering"].includes(phase ?? "");
+export function wizardRecovery(saved: WizardProgress | null, host: HostExecution | null):
+  "none" | "draft" | "unknown" | "unconfirmed" | "running" | "finished" {
+  if (!saved || saved.mode === "check") return "none";
+  if (saved.step < 5 || saved.mode === "import") return "draft";
+  if (!host || host.phase === "unavailable") return "unknown";
+  if (!digest(saved.planHash) || host.plan_sha256 !== saved.planHash) return "unconfirmed";
+  if (isRunningPhase(host.phase)) return "running";
+  if (["completed", "recovered", "failed"].includes(host.phase)) return "finished";
+  return "unconfirmed";
+}
 export function operationId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
 }

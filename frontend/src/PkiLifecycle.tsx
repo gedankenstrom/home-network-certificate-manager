@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, RefreshCw, ShieldCheck, Upload, CircleHelp, Settings2, KeyRound, Shield } from "lucide-react";
 import { apiFetch } from "./api";
 import type { CaResponse } from "./App";
@@ -12,13 +12,13 @@ import { MaintenanceGuide, type CaPurpose } from "./MaintenanceGuide";
 import { FirstSetupHelp } from "./FirstSetupHelp";
 import { RootTrustGuide } from "./RootTrustGuide";
 import { ProtectedCaJourney } from "./ProtectedCaJourney";
-import { clearWizard, readWizard } from "./caWizardProgress";
+import { clearWizard, readWizard, isRunningPhase, wizardRecovery, type HostExecution } from "./caWizardProgress";
 
 export type CaInfo = { status: string; days_remaining: number; not_before: string; not_after: string; fingerprint: string };
 export type Lifecycle = { status: string; root: CaInfo | null; intermediate: CaInfo | null;
   chain_valid: boolean; checked_at: string; alerts: { role: string; level: string; message: string }[] };
 type Infrastructure = { status: string };
-type Execution = { phase: string; failure_code?: string };
+type Execution = HostExecution & { failure_code?: string };
 type Counts = { total: number; warning: number; critical: number; expired: number; errors: number;
   certificates: { domain: string; not_after?: string; status: string }[] };
 
@@ -30,8 +30,9 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [savedWizard, setSavedWizard] = useState(readWizard);
-  const [mode, setMode] = useState<WizardMode | null>(() =>
-    window.history.state?.hncCaWizard ? savedWizard?.mode ?? null : null);
+  const [mode, setMode] = useState<WizardMode | null>(null);
+  const resumeOnReload = useRef(Boolean(window.history.state?.hncCaWizard));
+  const recoveryChecked = useRef(false);
   const [purpose, setPurpose] = useState<CaPurpose | undefined>(() =>
     savedWizard?.purpose === "renew" || savedWizard?.purpose === "rotate" ? savedWizard.purpose : undefined);
   const [expert, setExpert] = useState(false);
@@ -79,7 +80,18 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
   const nextExpiry = counts?.certificates?.filter(c => c.not_after && Number.isFinite(Date.parse(c.not_after)))
     .sort((a, b) => Date.parse(a.not_after!) - Date.parse(b.not_after!))[0];
   const attention = known && (!healthy || due > 0 || infra?.status !== "ok");
-  const running = ["preparing", "ready", "switching", "renewing", "verifying", "recovering"].includes(execution?.phase ?? "");
+  const running = isRunningPhase(execution?.phase);
+  const recovery = wizardRecovery(savedWizard, execution);
+  useEffect(() => {
+    if (recoveryChecked.current) return;
+    if (mode) { recoveryChecked.current = true; return; }
+    if (!execution || execution.phase === "unavailable") return;
+    recoveryChecked.current = true;
+    // A browser history entry alone never proves that an execution exists.
+    if (resumeOnReload.current && recovery === "running" && savedWizard) {
+      setMode(savedWizard.mode);
+    }
+  }, [execution, recovery, savedWizard, mode]);
   const status = !known ? "Status noch nicht vollständig geprüft" : attention ? "Es gibt Handlungsbedarf" : "Alle Systeme in Ordnung";
   const hostAvailable = !!execution && execution.phase !== "unavailable";
   const normalizeFingerprint = (value: string) => value.replaceAll(":", "").toUpperCase();
@@ -87,7 +99,8 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
     normalizeFingerprint(savedWizard.previous.root) !== normalizeFingerprint(data.root.fingerprint));
   function resumeWizard() {
     const saved = readWizard();
-    if (saved && saved.step >= 5 && saved.mode !== "check" && saved.mode !== "import") {
+    if (saved && ["running", "finished"].includes(wizardRecovery(saved, execution)) &&
+        saved.mode !== "check" && saved.mode !== "import") {
       setSavedWizard(saved); setPurpose(saved.purpose === "renew" || saved.purpose === "rotate" ? saved.purpose : undefined);
       setMode(saved.mode);
     } else { setSavedWizard(null); setMode("resume"); }
@@ -138,10 +151,20 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
       <p className="section-description">Wähle dein Vorhaben. Der Assistent führt dich durch die nötigen Schritte und prüft vor der Freigabe den Systemzustand.</p>
       {staleDraft && <div className="ca-alert" role="status">Der gespeicherte Entwurf gehört zu einer anderen Root-CA.
         <button className="secondary-button" onClick={() => { clearWizard(); setSavedWizard(null); }}>Entwurf verwerfen</button></div>}
-      {savedWizard && !staleDraft && savedWizard.mode !== "check" && <button className="secondary-button" onClick={() => {
+      {savedWizard && !staleDraft && (recovery === "draft" || recovery === "running" || recovery === "finished") && <button className="secondary-button" onClick={() => {
         setPurpose(savedWizard.purpose === "renew" || savedWizard.purpose === "rotate" ? savedWizard.purpose : undefined);
         setMode(savedWizard.mode);
-      }}>Gespeicherten Assistenten fortsetzen <ArrowRight size={16} /></button>}
+      }}>{recovery === "finished" ? "Gespeichertes Ergebnis ansehen" : "Gespeicherten Assistenten fortsetzen"} <ArrowRight size={16} /></button>}
+      {savedWizard && !staleDraft && (recovery === "unconfirmed" || recovery === "unknown") &&
+        <div className="ca-alert" role="status">
+          <strong>{recovery === "unknown" ? "Ausführungsstatus nicht erreichbar" : "Gespeicherter Start nicht bestätigt"}</strong>
+          <p>{recovery === "unknown" ? "Der Browser hat einen alten Stand gespeichert. Der Host-Status wird erneut geprüft. Es wird nichts gestartet." :
+            "Der Host bestätigt für diesen gespeicherten Plan keinen laufenden oder abgeschlossenen Auftrag. Es wird nichts gestartet."}</p>
+          <button className="secondary-button" disabled={busy} onClick={() => void load()}>Status erneut prüfen</button>
+          {recovery === "unconfirmed" && !running && <button className="secondary-button" onClick={() => {
+            clearWizard(); setSavedWizard(null);
+          }}>Lokalen Stand verwerfen</button>}
+        </div>}
       {actions.filter(action => action.mode === "check" || (hostAvailable && !running)).map(action => <button className="ca-action" key={action.title} onClick={() => {
         if (action.mode !== "check") { clearWizard(); setSavedWizard(null); } setPurpose("purpose" in action ? action.purpose : undefined); setMode(action.mode);
       }}>

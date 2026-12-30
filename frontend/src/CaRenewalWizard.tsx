@@ -103,6 +103,7 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
       progressPanel.current.scrollIntoView({ block: "start" });
   }, [step]);
   const [disconnected, setDisconnected] = useState(false);
+  const [unconfirmedStart, setUnconfirmedStart] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const checkOnly = mode === "check";
   const importOnly = mode === "import";
@@ -237,18 +238,25 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
       if (!response.ok) throw Error();
       const state = await response.json() as Execution;
       if (!mounted.current) return;
-      if (!digest(state.plan_sha256) || (planHash && state.plan_sha256 !== planHash) ||
-          (!planHash && mode !== "resume") || state.phase === "unavailable" || state.phase === "idle") {
+      if (state.phase === "unavailable") {
+        setUnconfirmedStart(false);
         setDisconnected(true);
         return;
       }
+      if (state.phase === "idle" || !digest(state.plan_sha256) ||
+          (planHash && state.plan_sha256 !== planHash) || (!planHash && mode !== "resume")) {
+        setDisconnected(false);
+        setUnconfirmedStart(true);
+        return;
+      }
       if (!planHash) setPlanHash(state.plan_sha256);
+      setUnconfirmedStart(false);
       setExecution(state);
       setDisconnected(false);
       setLastUpdate(new Date());
       setError("");
       if (terminal(state.phase)) { setStep(6); setBusy(false); }
-    } catch { if (mounted.current) setDisconnected(true); }
+    } catch { if (mounted.current) { setUnconfirmedStart(false); setDisconnected(true); } }
     finally { pendingPoll.current = false; }
   }, [planHash, mode]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -416,7 +424,7 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
         throw Error();
       const p = await request<Preview>("approval-preview");
       if (!p.available || p.plan_sha256 !== planHash) throw Error();
-      setPreview(p); setConfirm(false); setTrust(false); setDisconnected(false); setStep(4);
+      setPreview(p); setConfirm(false); setTrust(false); setDisconnected(false); setUnconfirmedStart(false); setStep(4);
     } catch { setError("Der Start ist weiterhin ungeklärt. Bitte keinen neuen Plan starten und die Administration prüfen lassen."); }
     finally { setBusy(false); }
   }
@@ -628,7 +636,13 @@ export function CaRenewalWizard({ mode, current, counts, onClose, onSuspend, ini
         {preview?.lab && <p className="warning">Laborbetrieb. Eine produktive Ausführung ist gesperrt.</p>}
         {next("Erneuerung starten", () => void execute(), !confirm || (!!preview?.root_changed && !trust) || !!preview?.lab)}
       </>}
-      {step >= 5 && !importOnly && <RenewalTimeline phase={startPhase ?? execution?.phase}
+      {step === 5 && unconfirmedStart && <div className="ca-alert" role="status">
+        <strong>Start auf dem Host nicht bestätigt</strong>
+        <p>Der Host ist erreichbar, meldet aber keinen passenden Auftrag. Es wird keine neue Erneuerung gestartet.</p>
+        {planHash && <button className="secondary-button" disabled={busy} onClick={() => void reviewUncertainStart()}>Startstatus prüfen</button>}
+        <button className="text-button" onClick={onSuspend}>Zurück zur Übersicht</button>
+      </div>}
+      {step >= 5 && !importOnly && !(step === 5 && unconfirmedStart) && <RenewalTimeline phase={startPhase ?? execution?.phase}
         disconnected={step === 5 && disconnected} lastUpdate={lastUpdate} verified={execution?.verified}
         total={execution?.total} domain={execution?.current_domain} checking={step === 6}
         stopped={step === 6 && !!error} attempt={attempt} result={result} outcome={step === 7 ? outcome : undefined}/>}
