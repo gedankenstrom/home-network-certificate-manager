@@ -1,6 +1,6 @@
 # Home Network Certificate Manager
 
-*Your private, self-hosted alternative to Let's Encrypt — designed for homelabs and internal networks.*
+*Deine private, selbst gehostete Alternative zu Let's Encrypt – entwickelt für Homelabs und interne Netzwerke.*
 
 Der Home Network Certificate Manager verwaltet HTTPS-Zertifikate für private Netze. Er beantragt Zertifikate über ACME bei Smallstep CA, führt die DNS-01-Prüfung mit Technitium DNS durch und stellt die Zertifikate in Nginx Proxy Manager bereit.
 
