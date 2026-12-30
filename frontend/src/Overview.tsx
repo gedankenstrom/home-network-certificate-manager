@@ -1,6 +1,7 @@
 import { Activity, AlertTriangle, ArrowRight, Award, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
 import type { CaResponse } from "./App";
 import { overviewHealth } from "./healthPresentation";
+import { ProtectedSetupNotice } from "./ProtectedSetupNotice";
 
 type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings";
 type Counts = { total: number; valid: number; warning: number; critical: number; expired: number; errors: number };
@@ -12,6 +13,7 @@ export function Overview({ certificates, ca, caError, infrastructure, error, loa
 }) {
   const { attention, caIssue, unknown, problem } = overviewHealth(certificates, ca, infrastructure, !!error || !!caError);
   return <div className="overview-view">
+    <ProtectedSetupNotice />
     <section className={"health-banner " + (!unknown && !problem ? "healthy" : "attention")}>
       <span className="health-icon">{!unknown && !problem ? <CheckCircle2 /> : <AlertTriangle />}</span>
       <div><h2>{loading ? "System wird geprüft" : unknown ? "Status nicht vollständig verfügbar" :

@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
+import tempfile
 import threading
 import time
 
@@ -51,12 +53,61 @@ def credential_id(encoded):
 
 
 class Sessions:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, store=None):
         self.clock = clock
+        self.store = Path(store) if store is not None else None
         self.lock = threading.Lock()
         self.sessions = {}
         self.failures = deque()
         self.hash_slots = threading.BoundedSemaphore(4)
+        if self.store is not None:
+            self._load()
+
+    def _load(self):
+        try:
+            fd = os.open(self.store, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_size > 1_000_000:
+                raise ValueError("Unsafe session store")
+            data = json.load(stream)
+        if not isinstance(data, dict):
+            raise ValueError("Invalid session store")
+        now = self.clock()
+        for key, s in list(data.items())[:256]:
+            if (not re.fullmatch(r"[0-9a-f]{64}", key) or not isinstance(s, dict)
+                    or not USERNAME.fullmatch(str(s.get("username", "")))
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{43}", str(s.get("csrf", "")))
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(s.get("credential", "")))
+                    or not isinstance(s.get("expires"), (int, float))
+                    or not isinstance(s.get("seen"), (int, float))):
+                raise ValueError("Invalid session store")
+            if now < s["expires"] <= now + SESSION_SECONDS and 0 <= now - s["seen"] < IDLE_SECONDS:
+                self.sessions[bytes.fromhex(key)] = {**s, "credential": bytes.fromhex(s["credential"])}
+
+    def _persist(self):
+        if self.store is None:
+            return
+        data = {key.hex(): {**value, "credential": value["credential"].hex()}
+                for key, value in self.sessions.items()}
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.store.parent,
+                                             delete=False) as stream:
+                temp = Path(stream.name)
+                json.dump(data, stream, separators=(",", ":"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, self.store)
+        except OSError:
+            # Never keep an older on-disk session after a failed revocation.
+            self.store.unlink(missing_ok=True)
+            raise
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
 
     def limited(self, username):
         now = self.clock()
@@ -91,6 +142,7 @@ class Sessions:
                 "username": username, "csrf": csrf, "credential": credential_id(encoded),
                 "expires": now + SESSION_SECONDS, "seen": now,
             }
+            self._persist()
             return token, csrf
 
     def resolve(self, token, users):
@@ -100,13 +152,23 @@ class Sessions:
         with self.lock:
             session = self.sessions.get(key)
             encoded = users.get(session["username"]) if session else None
-            if (not session or now >= session["expires"] or now - session["seen"] >= IDLE_SECONDS
+            if (not session or now >= session["expires"] or now < session["seen"]
+                    or session["expires"] > now + SESSION_SECONDS or now - session["seen"] >= IDLE_SECONDS
                     or not encoded or not hmac.compare_digest(session["credential"], credential_id(encoded))):
-                self.sessions.pop(key, None)
+                if self.sessions.pop(key, None) is not None:
+                    self._persist()
                 return None
-            session["seen"] = now
+            if now - session["seen"] >= 15:
+                session["seen"] = now
+                self._persist()
             return {"username": session["username"], "csrf": session["csrf"]}
 
     def logout(self, token):
         with self.lock:
-            self.sessions.pop(credential_id(token), None)
+            if self.sessions.pop(credential_id(token), None) is not None:
+                self._persist()
+
+    def clear(self):
+        with self.lock:
+            self.sessions.clear()
+            self._persist()

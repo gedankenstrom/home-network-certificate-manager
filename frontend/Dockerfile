@@ -11,6 +11,9 @@ RUN npm run build
 FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 COPY --from=build /app/dist /usr/share/nginx/html
+# Build contexts extracted with a restrictive umask can retain mode 0640.
+# The public download must also be readable by the nginx worker.
+RUN chmod 0644 /usr/share/nginx/html/hnc-backup-pruefung.zip /usr/share/nginx/html/hnc-pruefung.pyz /usr/share/nginx/html/pki-offline-issue.py
 
 EXPOSE 80
 

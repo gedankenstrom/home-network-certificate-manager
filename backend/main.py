@@ -21,12 +21,13 @@ from cryptography.x509.oid import NameOID
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 import auth
 import pki_lab_client
+import pki_backup_status
 
-from domain_policy import allowed_domain, configured_zones
+from domain_policy import allowed_domain, configured_zones, valid_name
 from service_links import public_links
 from pki_lifecycle import parse_ca, describe, chain_valid, migration_plan
 from pki_policy import assess, lifecycle
@@ -589,6 +590,20 @@ class CSRRequest(BaseModel):
     confirmed: bool
 
 
+@app.get("/api/pki/renewal-preflight")
+def api_renewal_preflight():
+    if pki_lab_client.SOCKET:
+        return {"ready": False, "reason": "host"}
+    try:
+        result = host_agent_request("/pki/renewal-preflight", timeout=190)
+        if result.get("ready") is True:
+            return {"ready": True}
+        return {"ready": False, "reason": result.get("reason") if result.get("reason") in
+                ("busy", "host", "baseline") else "host"}
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"ready": False, "reason": "host"}
+
+
 @app.get("/api/pki/csr-status")
 def api_csr_status():
     if pki_lab_client.SOCKET:
@@ -633,11 +648,182 @@ def api_pki_prepare(payload: IssuedPair):
     try:
         result = host_agent_request("/pki/prepare", method="POST",
                                     payload=payload.model_dump(exclude_none=True), timeout=190)
-    except (HTTPException, OSError, ValueError, RuntimeError):
-        raise HTTPException(status_code=503, detail="Host-Planung fehlgeschlagen. Host-Konfiguration, Schlüssel und Sicherungsnachweis prüfen.") from None
+    except (HTTPException, OSError, ValueError, RuntimeError) as error:
+        messages = {
+            "prepare_busy": "Auf dem Host läuft noch ein geschützter Vorgang. Warte auf dessen Abschluss und prüfe den Plan erneut.",
+            "prepare_key": "Die gespeicherte Anforderung und der Zwischenstellen-Schlüssel passen nicht zum Zertifikat. Wähle das zur ursprünglichen Anforderung signierte Zertifikat.",
+            "prepare_backup": "Der Ausgangsplan oder Sicherungsnachweis hat sich geändert. Aktualisiere zuerst die Ausgangssicherung.",
+            "prepare_chain": "Die öffentliche CA-Kette oder die Zwischenstellen-Anforderung ist ungültig. Prüfe die ausgewählten Zertifikate.",
+            "prepare_inventory": "Der Host konnte den Zertifikatsbestand oder die Dienstverbindungen nicht bestätigen. Prüfe die Host-Verbindungen vor einem erneuten Versuch.",
+            "prepare_host": "Die geschützte Host-Prüfung ist nicht erreichbar oder fehlgeschlagen. Bitte die Host-Anbindung durch die Administration prüfen lassen.",
+        }
+        code = "prepare_host"
+        if isinstance(error, HTTPException) and isinstance(error.detail, str):
+            try:
+                detail = json.loads(error.detail)
+                if isinstance(detail, dict) and detail.get("code") in messages:
+                    code = detail["code"]
+            except (ValueError, TypeError):
+                pass
+        raise HTTPException(status_code=409, detail=messages[code]) from None
     if result.get("prepared") is not True or not re.fullmatch(r"[0-9a-f]{64}", str(result.get("plan_sha256", ""))):
         raise HTTPException(status_code=502, detail="Ungültige Antwort der Host-Planung.")
     return {"prepared": True, "plan_sha256": result["plan_sha256"]}
+
+
+class WizardBackupRequest(BaseModel):
+    recipient: str = Field(pattern=r'^age1[a-z0-9]{58}$')
+    confirmed: bool
+    request_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+
+
+class BaselineRefreshRequest(BaseModel):
+    receipt: str = Field(min_length=1, max_length=4096)
+    public_key: str = Field(min_length=1, max_length=4096)
+    confirmed: bool
+
+
+@app.post("/api/pki/baseline-refresh")
+def api_baseline_refresh(payload: BaselineRefreshRequest):
+    if pki_lab_client.SOCKET or payload.confirmed is not True:
+        raise HTTPException(status_code=403, detail="Die Übernahme muss bestätigt werden.")
+    try:
+        result = host_agent_request("/pki/baseline-refresh", method="POST",
+                                    payload=payload.model_dump(), timeout=190)
+        if result.get("refreshed") is not True:
+            raise ValueError()
+        return {"refreshed": True}
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=409, detail="Die Sicherung konnte nicht als Ausgangspunkt übernommen werden. Prüfe, ob sie zur aktuellen Root gehört und mit dem bisherigen Prüfschlüssel bestätigt wurde. Bei erneutem Fehler die Administration hinzuziehen.") from None
+
+
+class WizardStageRequest(BaseModel):
+    receipt: str = Field(max_length=4096)
+    public_key: str = Field(max_length=4096)
+    plan_sha256: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+    confirmed: bool = False
+
+
+@app.post('/api/pki/wizard-stage-preview')
+def wizard_stage_preview(payload: WizardStageRequest):
+    result = host_agent_request('/pki/wizard-stage-preview', method='POST',
+        payload=payload.model_dump(include={'receipt', 'public_key'}), timeout=180)
+    if not all(re.fullmatch(r'[0-9a-f]{64}', str(result.get(k, ''))) for k in ('plan_sha256', 'key_sha256')):
+        raise HTTPException(status_code=502, detail='Ungültiger Einrichtungsplan.')
+    return {k: result[k] for k in ('plan_sha256', 'key_sha256')}
+
+
+@app.post('/api/pki/wizard-stage-apply')
+def wizard_stage_apply(payload: WizardStageRequest):
+    if not payload.confirmed or not payload.plan_sha256:
+        raise HTTPException(status_code=400, detail='Einrichtungsplan muss bestätigt werden.')
+    result = host_agent_request('/pki/wizard-stage-apply', method='POST', payload=payload.model_dump(), timeout=590)
+    return {'prepared': result.get('prepared') is True}
+
+
+@app.get('/api/pki/wizard-backup-status')
+def wizard_backup_status():
+    try:
+        result = pki_backup_status.read_status()
+    except FileNotFoundError:
+        # Older installations may not yet have the read-only status mount.
+        result = host_agent_request('/pki/wizard-backup-status', timeout=15)
+    except (OSError, ValueError, TypeError):
+        raise HTTPException(status_code=503, detail='Sicherungsstatus kann nicht gelesen werden.') from None
+    phases = ('idle', 'queued', 'checking', 'stopping', 'copying', 'restarting',
+              'encrypting', 'verifying', 'ready', 'failed')
+    if result.get('phase') not in phases:
+        raise HTTPException(status_code=502, detail='Ungültiger Sicherungsstatus.')
+    output = {key: result[key] for key in ('phase', 'detail', 'updated', 'request_id', 'services_restored') if key in result}
+    if result.get('phase') == 'ready' and re.fullmatch(r'age1[a-z0-9]{58}', str(result.get('recipient', ''))):
+        output['recipient'] = result['recipient']
+    if result.get('phase') == 'ready' and re.fullmatch(r'[0-9a-f]{64}', str(result.get('archive_sha256', ''))):
+        output['archive_sha256'] = result['archive_sha256']
+    return output
+
+
+@app.get('/api/pki/wizard-backup-check')
+def wizard_backup_check():
+    result = host_agent_request('/pki/wizard-backup-check', timeout=60)
+    return {'ready': result.get('ready') is True,
+            'reason': result.get('reason') if result.get('reason') in ('tools', 'busy', 'layout') else None}
+
+
+@app.post('/api/pki/wizard-backup-start')
+def wizard_backup_start(payload: WizardBackupRequest):
+    if not payload.confirmed:
+        raise HTTPException(status_code=400, detail='Sicherung muss bestätigt werden.')
+    return host_agent_request('/pki/wizard-backup-start', method='POST', payload=payload.model_dump(exclude_none=True), timeout=20)
+
+
+@app.get('/api/pki/wizard-backup-download')
+def wizard_backup_download():
+    try:
+        token = HOST_AGENT_TOKEN_FILE.read_text().strip()
+        if not token or not HOST_AGENT_URL.startswith('https://'):
+            raise ValueError()
+        request = urllib.request.Request(HOST_AGENT_URL + '/pki/wizard-backup-download',
+                                         headers={'Authorization': 'Bearer ' + token})
+        response = urllib.request.urlopen(request, timeout=60,
+            context=ssl.create_default_context(cafile=str(HOST_AGENT_CA_FILE)))
+    except (OSError, ValueError, urllib.error.URLError):
+        raise HTTPException(status_code=503, detail='Sicherung ist nicht zum Download verfügbar.') from None
+
+    def chunks():
+        try:
+            while chunk := response.read(1024 * 1024):
+                yield chunk
+        finally:
+            response.close()
+    return StreamingResponse(chunks(), media_type='application/octet-stream', headers={
+        'Content-Disposition': 'attachment; filename="hnc-pki-snapshot.tar.age"', 'Cache-Control': 'no-store'})
+
+
+@app.get("/api/pki/setup-status")
+def api_pki_setup_status():
+    if pki_lab_client.SOCKET:
+        return {"service": "labor"}
+    try:
+        result = host_agent_request("/pki/setup-status", timeout=590)
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"service": "unreachable"}
+    allowed = {"service": ("active", "missing", "inactive", "unknown", "unreachable"),
+               "socket": ("active", "inactive", "missing", "unknown"),
+               "recovery": ("enabled", "disabled", "missing", "unknown"),
+               "configuration": ("present", "missing", "unknown"),
+               "stage": ("present", "missing", "unknown", "invalid")}
+    output = {key: result[key] for key, values in allowed.items() if result.get(key) in values}
+    if re.fullmatch(r"[0-9a-f]{64}", str(result.get("plan_sha256", ""))):
+        output["plan_sha256"] = result["plan_sha256"]
+    if result.get("reason") in ("backup_or_plan", "host_preflight", "unit_mismatch"):
+        output["reason"] = result["reason"]
+    recipient = result.get("verified_recipient")
+    if output.get("configuration") == "present" and isinstance(recipient, str) and re.fullmatch(r"age1[a-z0-9]{58}", recipient):
+        output["verified_recipient"] = recipient
+    suggested = result.get("suggested")
+    if isinstance(suggested, dict):
+        output["suggested"] = {key: value for key, value in suggested.items()
+                               if key in ("step", "container", "url", "password") and isinstance(value, str)
+                               and 0 < len(value) <= 1024 and "\n" not in value and "\x00" not in value}
+    return output or {"service": "unreachable"}
+
+
+class ProtectedSetupActivation(BaseModel):
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirmed: bool
+
+
+@app.post("/api/pki/setup-activate")
+def api_pki_setup_activate(payload: ProtectedSetupActivation):
+    if pki_lab_client.SOCKET or payload.confirmed is not True:
+        raise HTTPException(status_code=403, detail="Einrichtung nicht bestätigt.")
+    try:
+        result = host_agent_request("/pki/setup-activate", method="POST", payload=payload.model_dump(), timeout=590)
+        if result.get("configured") is not True:
+            raise ValueError()
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        raise HTTPException(status_code=409, detail="Einrichtung fehlgeschlagen. Host-Voraussetzungen erneut prüfen.") from None
+    return {"configured": True}
 
 
 @app.get("/api/pki/execution-status")
@@ -666,6 +852,32 @@ def api_pki_execution_status():
         return {"available": False, "phase": "unavailable"}
 
 
+@app.get("/api/pki/progress")
+def api_pki_progress():
+    """Fast, read-only progress. Never performs approval or host readiness checks."""
+    if pki_lab_client.SOCKET:
+        return {"phase": "unavailable"}
+    try:
+        result = host_agent_request("/pki/progress", timeout=8)
+        if result.get("phase") not in ("idle", "preparing", "ready", "switching", "renewing", "verifying",
+                                       "completed", "recovering", "recovered", "failed"):
+            raise ValueError()
+        output = {"phase": result["phase"]}
+        if isinstance(result.get("plan_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", result["plan_sha256"]):
+            output["plan_sha256"] = result["plan_sha256"]
+        for key in ("verified", "total"):
+            if type(result.get(key)) is int and 0 <= result[key] <= 100:
+                output[key] = result[key]
+        if result["phase"] == "renewing" and isinstance(result.get("current_domain"), str) and valid_name(result["current_domain"]):
+            output["current_domain"] = result["current_domain"]
+        if result["phase"] == "recovered" and result.get("failure_code") in (
+                "acme_tls", "acme_dns", "acme_deployment", "acme_connection", "acme_authorization", "acme_unknown"):
+            output["failure_code"] = result["failure_code"]
+        return output
+    except (HTTPException, OSError, ValueError, RuntimeError):
+        return {"phase": "unavailable"}
+
+
 @app.post("/api/pki/execute")
 def api_pki_execute(payload: ProductionExecution):
     if pki_lab_client.SOCKET:
@@ -692,12 +904,13 @@ def api_pki_approve(payload: ProductionApproval):
     return {"approved": True, "plan_sha256": result["plan_sha256"]}
 
 
-sessions = auth.Sessions()
+DASHBOARD_STATE = Path(os.environ.get("DASHBOARD_STATE_DIR", "/run/hnc-dashboard"))
+sessions = auth.Sessions(clock=time.time, store=(DASHBOARD_STATE / "sessions.json"
+                         if os.environ.get("DASHBOARD_STATE_DIR") else None))
 COOKIE_NAME = "hnc_session"
 COOKIE_SECURE = os.environ.get("AUTH_COOKIE_SECURE", "true").lower() != "false"
 DASHBOARD_BOOTSTRAP = os.environ.get("DASHBOARD_HTTP_BOOTSTRAP", "false").lower() == "true"
 DASHBOARD_URL = os.environ.get("DASHBOARD_PUBLIC_URL", "")
-DASHBOARD_STATE = Path(os.environ.get("DASHBOARD_STATE_DIR", "/run/hnc-dashboard"))
 
 
 def https_required():
@@ -809,8 +1022,7 @@ def confirm_dashboard_https(request: Request):
     except OSError:
         raise HTTPException(status_code=500, detail="HTTPS-Einstellung konnte nicht gespeichert werden.")
     # Discard all sessions created before the transport switch.
-    with sessions.lock:
-        sessions.sessions.clear()
+    sessions.clear()
     response = JSONResponse({"status": "ok"})
     response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
     return response

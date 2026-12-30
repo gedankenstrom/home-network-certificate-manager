@@ -5,7 +5,7 @@ WORKDIR /app
 COPY requirements.txt requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
-COPY main.py domain_policy.py service_links.py auth.py pki_policy.py pki_lifecycle.py pki_lab_client.py pki_readiness.py pki_production_review.py ./
+COPY main.py domain_policy.py service_links.py auth.py pki_policy.py pki_lifecycle.py pki_lab_client.py pki_readiness.py pki_production_review.py pki_backup_status.py ./
 
 EXPOSE 8000
 

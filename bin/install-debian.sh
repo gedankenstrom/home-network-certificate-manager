@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 027
+# System administration tools may be outside the invoking user's PATH.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL_DIR="/opt/cert-manager"
@@ -40,6 +42,34 @@ fi
 . /etc/os-release
 [[ "${ID:-}" == "debian" ]] || fail "Unterstützt wird Debian. Erkannt: ${PRETTY_NAME:-unbekannt}"
 
+# A minimal Debian installation may not include the tools used by the installer.
+command -v apt-get >/dev/null 2>&1 || fail "apt-get fehlt."
+missing_packages=()
+for entry in python3:python3 curl:curl jq:jq openssl:openssl flock:util-linux \
+             runuser:util-linux git:git tar:tar gzip:gzip ip:iproute2 \
+             age:age age-keygen:age useradd:passwd groupadd:passwd \
+             getent:libc-bin install:coreutils sha256sum:coreutils \
+             base64:coreutils timeout:coreutils mktemp:coreutils \
+             find:findutils xargs:findutils grep:grep sed:sed awk:mawk; do
+  command_name=${entry%%:*}
+  package=${entry#*:}
+  if ! command -v "$command_name" >/dev/null 2>&1; then
+    [[ " ${missing_packages[*]} " == *" $package "* ]] || missing_packages+=("$package")
+  fi
+done
+if [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+  missing_packages+=(ca-certificates)
+fi
+command -v systemctl >/dev/null 2>&1 || fail "systemctl fehlt. Debian mit systemd wird benötigt."
+if (( ${#missing_packages[@]} )); then
+  [[ -t 0 && -t 1 ]] || fail "Grundwerkzeuge fehlen. Installer im interaktiven Terminal starten."
+  printf 'Für die Installation fehlen Debian-Pakete: %s\n' "${missing_packages[*]}"
+  read -r -p "Jetzt aus den Debian-Paketquellen installieren? [j/N]: " answer
+  [[ "$answer" == j || "$answer" == J ]] || fail "Installation der Grundwerkzeuge abgebrochen."
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing_packages[@]}"
+fi
+
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
   [[ -t 0 && -t 1 ]] || fail "Docker und Compose fehlen. Starte die Installation im Terminal."
   for command_name in curl dpkg-query apt-get systemctl; do
@@ -54,6 +84,13 @@ done
 docker compose version >/dev/null 2>&1 \
   || fail "Das Docker-Compose-Plugin fehlt."
 docker info >/dev/null 2>&1 || fail "Docker-Dienst ist nicht erreichbar. Prüfe systemctl status docker."
+
+if ! command -v age >/dev/null || ! command -v age-keygen >/dev/null; then
+  printf 'Installiere age für verschlüsselte Sicherungen.\n'
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y age
+fi
+command -v age >/dev/null && command -v age-keygen >/dev/null || fail "age fehlt."
 
 if ! getent group "$SERVICE_GROUP" >/dev/null; then
   groupadd --system "$SERVICE_GROUP"
@@ -173,6 +210,8 @@ for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-
   cert-manager-renew.service cert-manager-renew.timer \
   cert-manager-pki-monitor.service cert-manager-pki-monitor.timer \
   cert-manager-pki-approval.socket cert-manager-pki-approval@.service \
+  cert-manager-pki-setup.socket cert-manager-pki-setup@.service \
+  cert-manager-pki-wizard-backup.service cert-manager-pki-wizard-recovery.service \
   cert-manager-pki-migrate.service cert-manager-pki-recovery.service; do
   source="$INSTALL_DIR/systemd/$unit.example"
   destination="/etc/systemd/system/$unit"
@@ -184,6 +223,8 @@ cat > /etc/systemd/system/cert-manager-host-agent.service.d/dashboard-state.conf
 ReadWritePaths=/var/lib/cert-manager/dashboard
 EOF
 systemctl daemon-reload
+systemctl enable --now cert-manager-pki-setup.socket
+systemctl enable cert-manager-pki-wizard-recovery.service
 
 printf '\nGrundinstallation abgeschlossen. Dienste wurden noch nicht gestartet.\n'
 if [[ "$fresh_config" -eq 1 && -t 0 && -t 1 ]]; then

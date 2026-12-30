@@ -40,7 +40,7 @@ class BatchInventoryTests(unittest.TestCase):
 
     def test_all_plan_binds_inventory(self):
         self.add("app.example")
-        with patch.object(batch, "plan_data", side_effect=lambda d, names, h, a, uid: {"entries": names}):
+        with patch.object(batch, "plan_data", side_effect=lambda d, names, h, a, uid, **kwargs: {"entries": names}):
             first = batch.all_plan_data(Path("transition"), self.home, "agent.example")
             self.add("other.example")
             second = batch.all_plan_data(Path("transition"), self.home, "agent.example")
@@ -57,3 +57,13 @@ class BatchInventoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 batch.verify_https("app.example", Path("root.crt"), "wrong")
         context.wrap_socket.assert_called()
+
+    def test_agent_only_inventory_is_valid_for_complete_plan(self):
+        self.add("agent.example")
+        with patch.object(batch.transition, "verify", return_value={"verified": True}):
+            plan = batch.all_plan_data(Path("transition"), self.home, "agent.example")
+            self.assertEqual(plan["entries"], [])
+            self.assertEqual(plan["agent_excluded"], "agent.example")
+            self.assertEqual(plan["scope"], "all")
+            with self.assertRaises(ValueError):
+                batch.plan_data(Path("transition"), [], self.home, "agent.example")

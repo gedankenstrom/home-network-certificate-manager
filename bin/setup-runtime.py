@@ -261,8 +261,8 @@ def configure():
     print("Host-Agent-Gateway:", gateway)
 
     npm_url = npm.get("NPM_URL", "")
-    if npm_url == "http://127.0.0.1:81" and compose.get("NPM_PUBLIC_URL"):
-        npm_url = compose["NPM_PUBLIC_URL"].rstrip("/")
+    # The browser address can be on the LAN. Host API credentials must stay
+    # on loopback or use a separately configured HTTPS endpoint.
     npm_url = url(ask("NPM-API-Basisadresse (ohne /api)", npm_url or "http://127.0.0.1:81"))
     dns_url = npm.get("Technitium_Server") or compose.get("TECHNITIUM_PUBLIC_URL") or "http://127.0.0.1:5380"
     if dns_url == "http://127.0.0.1:5380" and compose.get("TECHNITIUM_PUBLIC_URL"):

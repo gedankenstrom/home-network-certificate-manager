@@ -7,10 +7,10 @@ import { displayDate, fingerprintGroups, publicCertificatePem, statusPresentatio
 type Role = "root" | "intermediate";
 const cards = {
   root: { title: "Root-CA", file: "root-ca.crt", endpoint: "/api/ca/root-certificate",
-    description: "Vertrauensanker für deine Geräte. Installiere dieses Zertifikat auf Geräten, die lokalen HTTPS-Verbindungen vertrauen sollen.",
+    description: "Öffentliches Stammzertifikat zur Einrichtung vertrauenswürdiger HTTPS-Verbindungen auf deinen Geräten.",
     download: "Root-Zertifikat herunterladen" },
   intermediate: { title: "Intermediate-CA", file: "intermediate-ca.crt", endpoint: "/api/ca/intermediate-certificate",
-    description: "Stellt die Dienstzertifikate aus. Wird normalerweise zusammen mit dem Serverzertifikat ausgeliefert.",
+    description: "Öffentliches Zwischenzertifikat zur Überprüfung der Zertifikatskette. Wird normalerweise automatisch vom Server bereitgestellt.",
     download: "Intermediate-Zertifikat herunterladen" }
 };
 

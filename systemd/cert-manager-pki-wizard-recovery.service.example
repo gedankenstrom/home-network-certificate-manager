@@ -1,0 +1,14 @@
+[Unit]
+Description=Recover services interrupted by a guided PKI backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-wizard-backup.py recover
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/pki-wizard-stage.py recover
+TimeoutStartSec=600
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

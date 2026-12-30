@@ -46,6 +46,10 @@ def test_host(expected):
 
 
 def inspect():
+    if (STEP / "secrets/root_ca_key").exists() or (STEP / "secrets/root_ca_key").is_symlink():
+        raise ValueError("Privater Root-Schlüssel auf dem Host. Offline sichern und getrennt prüfen.")
+    if not Path("/opt/hnc-services/secrets/step-password").is_file():
+        raise ValueError("Geschützte CA-Passwortdatei fehlt; Sicherungsumfang prüfen.")
     objects = json.loads(run("docker", "inspect", *CONTAINERS).stdout)
     by_name = {obj["Name"].lstrip("/"): obj for obj in objects}
     if set(by_name) != set(CONTAINERS) or not all(o["State"]["Running"] for o in objects):
@@ -250,7 +254,8 @@ def main():
             metadata = {}
             for target, source in sources.items():
                 copy_tree(source, snapshot / target, target, metadata)
-            extras = [Path("/etc/cert-manager"), Path("/opt/cert-manager/.env")]
+            extras = [Path("/etc/cert-manager"), Path("/opt/cert-manager/.env"),
+                      Path("/opt/hnc-services/secrets/step-password")]
             extras += sorted(Path("/etc/systemd/system").glob("cert-manager*"))
             extras += sorted(Path("/etc/systemd/system").glob("npm-token-refresh*"))
             for source in extras:

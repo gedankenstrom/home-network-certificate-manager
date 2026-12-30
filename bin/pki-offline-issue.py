@@ -259,7 +259,113 @@ def backup_main(argv):
         return 1
 
 
+def guided(action=None):
+    """Local-only workflow. No network access or private material leaves this computer."""
+    os.umask(0o077)
+    actions = ("create-root", "renew-root", "intermediate", "backup-root", "restore-root")
+    if action is None:
+        print("Offline-CA – Arbeitsordner:", Path.cwd())
+        for i, name in enumerate(actions, 1):
+            print(f"{i}. {name}")
+        choice = input("Nummer wählen (leer = abbrechen): ").strip()
+        if not choice:
+            return 1
+        if choice not in tuple(str(i) for i in range(1, len(actions) + 1)):
+            raise ValueError("Ungültige Auswahl.")
+        action = actions[int(choice) - 1]
+    if action not in actions:
+        raise ValueError("Unbekannter Vorgang.")
+    root = Path("root.crt")
+    key = Path("root.key")
+    if action == "intermediate":
+        choices = [p for p in (Path("root.crt"), Path("renewed-root.crt")) if p.is_file() and not p.is_symlink()]
+        if len(choices) == 1:
+            root = choices[0]
+        elif len(choices) == 2:
+            selected = input("Signierende Root wählen (root.crt oder renewed-root.crt): ").strip()
+            if selected not in ("root.crt", "renewed-root.crt"):
+                raise ValueError("Root-Auswahl ungültig.")
+            root = Path(selected)
+        else:
+            raise ValueError("Öffentliches Root-Zertifikat fehlt im Arbeitsordner.")
+        inputs, outputs = [root, key, Path("intermediate.csr")], [Path("intermediate.crt")]
+    elif action == "renew-root":
+        inputs, outputs = [root, key], [Path("renewed-root.crt")]
+    elif action == "backup-root":
+        candidates = [p for p in (root, Path("renewed-root.crt")) if p.is_file() and not p.is_symlink()]
+        if len(candidates) == 1:
+            root = candidates[0]
+        elif len(candidates) == 2:
+            selected = input("Zu sichernde Root wählen (root.crt oder renewed-root.crt): ").strip()
+            if selected not in ("root.crt", "renewed-root.crt"):
+                raise ValueError("Root-Auswahl ungültig.")
+            root = Path(selected)
+        inputs, outputs = [root, key], [Path("root-backup.tar")]
+    elif action == "restore-root":
+        inputs, outputs = [Path("root-backup.tar")], [Path("restore-check")]
+    else:
+        inputs, outputs = [], [key, root]
+    if any(not p.is_file() or p.is_symlink() for p in inputs):
+        raise ValueError("Benötigte Datei fehlt oder ist ein symbolischer Link: " +
+                         ", ".join(str(p) for p in inputs if not p.is_file() or p.is_symlink()))
+    if any(p.exists() or p.is_symlink() for p in outputs):
+        raise ValueError("Ausgabe besteht bereits. Es wird nichts überschrieben: " + ", ".join(map(str, outputs)))
+    print("Arbeitsordner:", Path.cwd())
+    print("Eingaben:", ", ".join(map(str, inputs)) or "keine")
+    print("Neue Dateien:", ", ".join(map(str, outputs)))
+    print("Passphrasen nur in diesem Terminal eingeben. Private Schlüssel bleiben hier.")
+    if input("Fortfahren? Ja eingeben: ").strip().lower() != "ja":
+        print("Abgebrochen. Keine Dateien geändert.")
+        return 1
+    if action == "intermediate":
+        issue("intermediate", Path("intermediate.csr"), key, root, 1825, outputs[0])
+    elif action == "renew-root":
+        with tempfile.TemporaryDirectory() as temp:
+            csr = Path(temp) / "root.csr"
+            openssl("x509", "-in", root, "-x509toreq", "-signkey", key, "-out", csr, interactive=True)
+            issue("renew-root", csr, key, root, 3650, outputs[0])
+    elif action == "backup-root":
+        backup_root(root, key, outputs[0])
+    elif action == "restore-root":
+        restore_root(inputs[0], outputs[0])
+    else:
+        with tempfile.TemporaryDirectory() as temp:
+            temp_key, temp_root = Path(temp) / "root.key", Path(temp) / "root.crt"
+            openssl("req", "-new", "-x509", "-newkey", "rsa:3072", "-sha256", "-days", "3650",
+                    "-keyout", temp_key, "-out", temp_root, "-subj", "/CN=Home Network Root CA",
+                    "-addext", "basicConstraints=critical,CA:TRUE,pathlen:1",
+                    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                    "-addext", "subjectKeyIdentifier=hash", interactive=True)
+            require_encrypted_key(temp_key)
+            check_root_profile(temp_root)
+            openssl("verify", "-check_ss_sig", "-CAfile", temp_root, temp_root)
+            if private_public_key(temp_key) != cert_key(temp_root):
+                raise ValueError("Root-Schlüssel passt nicht zum Zertifikat.")
+            publish_private(temp_key, key)
+            publish_private(temp_root, root)
+    if action == "restore-root":
+        original = Path("renewed-root.crt") if Path("renewed-root.crt").is_file() else root
+        if original.is_file():
+            fingerprint = lambda p: openssl("x509", "-in", p, "-noout", "-fingerprint", "-sha256")
+            if fingerprint(original) != fingerprint(outputs[0] / "root.crt"):
+                raise ValueError("Wiederhergestelltes Zertifikat stimmt nicht mit dem Original überein.")
+            print("Fingerabdrücke stimmen überein.")
+        else:
+            print("Kein Original zum Vergleich vorhanden. Fingerabdruck unabhängig vergleichen.")
+    print("Vorgang abgeschlossen. Keine Dienste geändert.")
+    return 0
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "guide":
+        try:
+            if len(sys.argv) > 3:
+                raise ValueError("Zu viele Argumente.")
+            return guided(sys.argv[2] if len(sys.argv) == 3 else None)
+        except (OSError, ValueError, EOFError, getpass.GetPassWarning, tarfile.TarError, subprocess.SubprocessError) as error:
+            print("Offline-Assistent gestoppt:", str(error) if isinstance(error, ValueError)
+                  else type(error).__name__, file=sys.stderr)
+            return 1
     if len(sys.argv) > 1 and sys.argv[1] in ("backup-root", "restore-root"):
         return backup_main(sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)

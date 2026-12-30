@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, RefreshCw, ShieldCheck, Upload, CircleHelp, Settings2, KeyRound } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, RefreshCw, ShieldCheck, Upload, CircleHelp, Settings2, KeyRound, Shield } from "lucide-react";
 import { apiFetch } from "./api";
 import type { CaResponse } from "./App";
 import { trustHealthy } from "./healthPresentation";
@@ -8,6 +8,11 @@ import { PkiLab } from "./PkiLab";
 import { renewalFailureHint } from "./pkiFailure";
 import { CaCertificateCard } from "./CaCertificateCard";
 import { displayDate } from "./caCertificatePresentation";
+import { MaintenanceGuide, type CaPurpose } from "./MaintenanceGuide";
+import { FirstSetupHelp } from "./FirstSetupHelp";
+import { RootTrustGuide } from "./RootTrustGuide";
+import { ProtectedCaJourney } from "./ProtectedCaJourney";
+import { clearWizard, readWizard } from "./caWizardProgress";
 
 export type CaInfo = { status: string; days_remaining: number; not_before: string; not_after: string; fingerprint: string };
 export type Lifecycle = { status: string; root: CaInfo | null; intermediate: CaInfo | null;
@@ -24,8 +29,31 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
   const [execution, setExecution] = useState<Execution | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<WizardMode | null>(null);
+  const [savedWizard, setSavedWizard] = useState(readWizard);
+  const [mode, setMode] = useState<WizardMode | null>(() =>
+    window.history.state?.hncCaWizard ? savedWizard?.mode ?? null : null);
+  const [purpose, setPurpose] = useState<CaPurpose | undefined>(() =>
+    savedWizard?.purpose === "renew" || savedWizard?.purpose === "rotate" ? savedWizard.purpose : undefined);
   const [expert, setExpert] = useState(false);
+  useEffect(() => {
+    const state = { ...window.history.state };
+    if (mode) state.hncCaWizard = true;
+    else delete state.hncCaWizard;
+    window.history.replaceState(state, "", window.location.href);
+  }, [mode]);
+  useEffect(() => {
+    const overview = () => {
+      setSavedWizard(readWizard()); setMode(null); setPurpose(undefined);
+    };
+    window.addEventListener("hnc-ca-overview", overview);
+    return () => window.removeEventListener("hnc-ca-overview", overview);
+  }, []);
+  const [setupOpen, setSetupOpen] = useState(() => window.location.hash === "#ca/setup");
+  useEffect(() => {
+    const changed = () => setSetupOpen(window.location.hash === "#ca/setup");
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
   const [openDetails, setOpenDetails] = useState<"root" | "intermediate" | null>(null);
   const load = useCallback(async () => {
     setBusy(true);
@@ -54,14 +82,30 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
   const running = ["preparing", "ready", "switching", "renewing", "verifying", "recovering"].includes(execution?.phase ?? "");
   const status = !known ? "Status noch nicht vollständig geprüft" : attention ? "Es gibt Handlungsbedarf" : "Alle Systeme in Ordnung";
   const hostAvailable = !!execution && execution.phase !== "unavailable";
+  const normalizeFingerprint = (value: string) => value.replaceAll(":", "").toUpperCase();
+  const staleDraft = !!(savedWizard && savedWizard.step < 5 && savedWizard.previous?.root && data?.root?.fingerprint &&
+    normalizeFingerprint(savedWizard.previous.root) !== normalizeFingerprint(data.root.fingerprint));
+  function resumeWizard() {
+    const saved = readWizard();
+    if (saved && saved.step >= 5 && saved.mode !== "check" && saved.mode !== "import") {
+      setSavedWizard(saved); setPurpose(saved.purpose === "renew" || saved.purpose === "rotate" ? saved.purpose : undefined);
+      setMode(saved.mode);
+    } else { setSavedWizard(null); setMode("resume"); }
+  }
   const actions = [
     { mode: "check" as const, icon: <ShieldCheck />, title: "Zertifikatsinfrastruktur überprüfen", text: "Gültigkeit, Vertrauenskette und erreichbare Dienste prüfen." },
+    { mode: "full" as const, purpose: "renew" as const, icon: <Shield />, title: "Root-CA verlängern", text: "Das Root-Zertifikat mit dem bisherigen Schlüssel verlängern. Die Zwischenstelle wird neu ausgestellt." },
     { mode: "intermediate" as const, icon: <KeyRound />, title: "Zwischenstelle erneuern", text: "Die ausstellende CA wechseln. Die bisherige Root bleibt bestehen." },
     { mode: "full" as const, icon: <RefreshCw />, title: "Gesamte Infrastruktur erneuern", text: "CA-Wechsel und Erneuerung der verwalteten Dienstzertifikate vorbereiten." },
     { mode: "import" as const, icon: <Upload />, title: "Bestehende CA-Zertifikate übernehmen", text: "Öffentliche Zertifikate auswählen und vor einer Umstellung prüfen." }
   ];
-  if (mode) return <CaRenewalWizard mode={mode} current={data} counts={counts}
-    onClose={() => { setMode(null); void load(); refresh(); }} />;
+  if (setupOpen) return <ProtectedCaJourney onClose={() => {
+    window.history.replaceState(null, "", "#ca"); setSetupOpen(false); void load(); refresh();
+  }} onReady={() => { void load(); refresh(); }} />;
+  if (mode) return <CaRenewalWizard mode={mode} current={data} counts={counts} initialPurpose={purpose}
+    saved={savedWizard?.mode === mode ? savedWizard : null}
+    onSuspend={() => { setSavedWizard(readWizard()); setMode(null); setPurpose(undefined); void load(); refresh(); }}
+    onClose={() => { if (mode !== "check") { clearWizard(); setSavedWizard(null); } setMode(null); setPurpose(undefined); void load(); refresh(); }} />;
   return <div className="ca-home">
     <section className={"ca-status " + (healthy && known && !due && infra?.status === "ok" ? "is-good" : "is-attention")} role="status">
       {healthy && known && !due && infra?.status === "ok" ? <CheckCircle2 /> : <AlertTriangle />}
@@ -69,12 +113,13 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
         attention ? "Prüfe die Hinweise, bevor du Änderungen planst." : "Aktuell besteht kein Handlungsbedarf."}</p></div>
       <button className="secondary-button" disabled={busy} onClick={() => { refresh(); void load(); }}><RefreshCw size={16} /> {busy ? "Prüft …" : "Überprüfen"}</button>
     </section>
-    {running && <button className="ca-action" onClick={() => setMode("resume")}><RefreshCw /><span><strong>Erneuerung läuft</strong><small>Fortschritt und Ergebnis ansehen.</small></span><ChevronRight /></button>}
+    {data && !data.root && !data.intermediate && <FirstSetupHelp />}
+    {running && <button className="ca-action" onClick={resumeWizard}><RefreshCw /><span><strong>Erneuerung läuft</strong><small>Fortschritt und Ergebnis ansehen.</small></span><ChevronRight /></button>}
     {!running && (execution?.phase === "recovered" || execution?.phase === "failed") && <div className="ca-alert" role="status">
       <strong>Letzte Erneuerung nicht abgeschlossen</strong>
       <p>{execution.phase === "recovered" ? "Der ursprüngliche Stand wurde wiederhergestellt. " + renewalFailureHint(execution.failure_code)
         : "Der Host meldet einen Fehler vor dem bestätigten Abschluss. Prüfe den Ausführungsstatus."}</p>
-      <button className="secondary-button" onClick={() => setMode("resume")}>Ergebnis ansehen <ArrowRight size={15} /></button>
+      <button className="secondary-button" onClick={resumeWizard}>Ergebnis ansehen <ArrowRight size={15} /></button>
     </div>}
     {attention && <div className="ca-alert" role="alert">
       {!healthy && <p>Die Vertrauensstelle oder die automatische Ausstellung meldet ein Problem. Öffne die Prüfung für Details.</p>}
@@ -87,19 +132,25 @@ export function PkiLifecycle({ ca, refresh, error }: { ca: CaResponse | null; re
       <CaCertificateCard role="intermediate" certificate={data?.intermediate} detailsOpen={openDetails === "intermediate"}
         onToggleDetails={() => setOpenDetails(value => value === "intermediate" ? null : "intermediate")} />
     </section>
+    <RootTrustGuide />
     <p className="ca-domain-note">Dienstzertifikate: {counts ? `${counts.total} verwaltet · ${due} zu prüfen` : "Status unbekannt"}{nextExpiry && ` · Frühester Ablauf: ${displayDate(nextExpiry.not_after)}`}</p>
     <section className="ca-actions"><h2>Was möchtest du tun?</h2>
-      {actions.filter(action => action.mode === "check" || (hostAvailable && !running)).map(action => <button className="ca-action" key={action.mode} onClick={() => setMode(action.mode)}>
+      <p className="section-description">Wähle dein Vorhaben. Der Assistent führt dich durch die nötigen Schritte und prüft vor der Freigabe den Systemzustand.</p>
+      {staleDraft && <div className="ca-alert" role="status">Der gespeicherte Entwurf gehört zu einer anderen Root-CA.
+        <button className="secondary-button" onClick={() => { clearWizard(); setSavedWizard(null); }}>Entwurf verwerfen</button></div>}
+      {savedWizard && !staleDraft && savedWizard.mode !== "check" && <button className="secondary-button" onClick={() => {
+        setPurpose(savedWizard.purpose === "renew" || savedWizard.purpose === "rotate" ? savedWizard.purpose : undefined);
+        setMode(savedWizard.mode);
+      }}>Gespeicherten Assistenten fortsetzen <ArrowRight size={16} /></button>}
+      {actions.filter(action => action.mode === "check" || (hostAvailable && !running)).map(action => <button className="ca-action" key={action.title} onClick={() => {
+        if (action.mode !== "check") { clearWizard(); setSavedWizard(null); } setPurpose("purpose" in action ? action.purpose : undefined); setMode(action.mode);
+      }}>
         {action.icon}<span><strong>{action.title}</strong><small>{action.text}</small></span><ChevronRight /></button>)}
-      {!hostAvailable && <details className="ca-domain-note">
-        <summary>Warum ist die CA-Erneuerung noch nicht verfügbar?</summary>
-        <p>Die geschützte CA-Verwaltung ist noch nicht eingerichtet oder momentan nicht erreichbar.
-          Prüfung und Zertifikatsdownloads bleiben verfügbar.</p>
-        <p>Die Administration muss die CA-Verwaltung mit einer geprüften Sicherung und den
-          geschützten Host-Diensten einrichten. Die Schritte stehen in
-          <strong> docs/pki-betrieb-und-migration.md</strong>. Danach diese Seite erneut prüfen.</p>
-      </details>}
+      {!hostAvailable && <div className="ca-domain-note"><p>Die geschützte Wartung ist noch nicht erreichbar.</p>
+        <button className="secondary-button" onClick={() => { window.history.pushState(null, "", "#ca/setup"); setSetupOpen(true); }}><ShieldCheck size={16}/> Geschützte CA-Verwaltung einrichten</button>
+      </div>}
     </section>
+    <MaintenanceGuide />
     <section className="ca-expert">
       <details>
         <summary><CircleHelp size={18} /> Hilfe bei Problemen</summary>

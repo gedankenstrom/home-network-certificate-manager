@@ -14,14 +14,14 @@ if not real:
     raise SystemExit("OpenSSL fehlt.")
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
-    work = base / "work"
+    work = base / "hnc-offline-ca-test"
     work.mkdir(mode=0o700)
     tools = base / "tools"
     tools.mkdir()
     password = base / "test-password"
     password.write_text("test-only-password\n")
     password.chmod(0o600)
-    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
+    env = dict(os.environ, HOME=str(base), PATH=str(tools) + os.pathsep + os.environ["PATH"],
                REAL_OPENSSL=real, TEST_PASSWORD=str(password))
     wrapper = tools / "openssl"
     wrapper.write_text("""#!/usr/bin/env python3
@@ -34,15 +34,16 @@ os.execv(os.environ["REAL_OPENSSL"], [os.environ["REAL_OPENSSL"], *a])
 """)
     wrapper.chmod(0o700)
     def run(args, **kw):
-        result = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, **kw)
+        if "input" not in kw: kw["stdin"] = subprocess.DEVNULL
+        result = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=60, text=True, **kw)
         if result.returncode:
             raise SystemExit("Testbefehl fehlgeschlagen (" + str(args) + "): " + result.stderr[-4000:])
         return result
     def shell(name):
-        run(["/bin/bash", "-c", commands[name]])
+        run(["/bin/bash", "-c", commands[name]], input="ja\n" if name != "signRenew" else "renewed-root.crt\nJa\n")
     shutil.copyfile(helper, work / "pki-offline-issue.py")
     shell("rootCreate")
-    run(["openssl", "pkey", "-in", "root.key", "-noout"])
+    run([str(wrapper), "pkey", "-in", "root.key", "-noout"])
     # A disposable CSR stands in for the host-generated intermediate request.
     run([real, "req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "intermediate.key",
          "-subj", "/CN=Test Intermediate", "-out", "source.csr"])

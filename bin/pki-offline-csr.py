@@ -74,3 +74,35 @@ def candidate(base, identifier, intermediate, approval):
     if offline.subject(csr, csr=True) != offline.subject(intermediate):
         raise ValueError("Der Name der Zwischenstelle stimmt nicht mit der Anforderung überein.")
     return key
+
+
+def matching_candidate(base, intermediate, approval):
+    """Resolve a missing browser request ID only through a unique verified CSR."""
+    matches = []
+    for folder in sorted(base.glob("issuance-*")):
+        identifier = folder.name.removeprefix("issuance-")
+        if not re.fullmatch(r"[0-9a-f]{32}", identifier):
+            continue
+        try:
+            key = candidate(base, identifier, intermediate, approval)
+        except (OSError, ValueError):
+            continue
+        matches.append((identifier, key))
+    if len(matches) > 1:
+        raise ValueError("Mehrere passende Anforderungen gefunden. Bitte die ursprüngliche Anforderung auswählen.")
+    return matches[0] if matches else None
+
+
+def resolve_candidate(base, identifier, intermediate, approval):
+    """Treat a stale browser ID as a hint only after verifying the certificate."""
+    if identifier is None:
+        return matching_candidate(base, intermediate, approval)
+    if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        raise ValueError("Ungültige Anforderungskennung.")
+    try:
+        return identifier, candidate(base, identifier, intermediate, approval)
+    except (OSError, ValueError):
+        match = matching_candidate(base, intermediate, approval)
+        if match is None:
+            raise
+        return match

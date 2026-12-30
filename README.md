@@ -86,15 +86,17 @@ Im Setup zwischen vorhandenen Diensten und einer Neuinstallation wählen.
   prüft es unter anderem Port- und Netzkonflikte. NPM- und Technitium-
   Verwaltungsoberflächen bleiben standardmäßig auf dem Host erreichbar.
 
-Bei einer neuen Step-CA erzeugt deren Initialisierung zunächst einen
-Root-Schlüssel auf dem Host. Der Dienststart wird angehalten, solange dieser
-Schlüssel am vorgesehenen Pfad liegt. Sichere ihn samt benötigter Passphrase
-auf einem getrennten Offline-System, prüfe dort die Wiederherstellung und
-entferne erst danach die Host-Kopie. Anschließend das Setup mit
-`sudo /opt/cert-manager/bin/install-debian.sh --setup` fortsetzen und
-die Offline-Aufbewahrung bestätigen. Details stehen in der
+Bei einer neuen Step-CA bietet der Installer vor dem Dienststart einen lokalen
+Browser-Assistenten zur verschlüsselten Root-Sicherung an. Bei SSH den vom
+Installer angezeigten Tunnel öffnen. Erst nach geprüfter Sicherung und
+ausdrücklicher Bestätigung wird die Root-Schlüsseldatei vom Host entfernt.
+Bei Abbruch bleibt sie erhalten und der Dienststart gesperrt. Das Setup kann
+mit `sudo /opt/cert-manager/bin/install-debian.sh --setup` fortgesetzt werden.
+Die Root entsteht vorübergehend auf dem Host. Löschen garantiert auf SSDs
+oder in VM-Snapshots keine sichere Vernichtung. Für höhere Anforderungen
+eine externe Offline-Root verwenden. Siehe
+[Ersteinrichtung und Wartung](docs/ersteinrichtung-und-wartung.md) und
 [Sicherheitsentscheidung](docs/pki-root-sicherheitsentscheidung.md).
-Host-Snapshots und Sicherungen können frühere Kopien enthalten.
 
 Bei einer Neuinstallation werden auf der gewählten LAN-Adresse die Ports
 53 (TCP/UDP), 80, 443 und 9000 (TCP) verwendet. Die Webverwaltung auf den
@@ -128,6 +130,14 @@ Der Abschluss startet die systemd-Dienste und den lokalen Compose-Stack.
 Für die erste Anmeldung den im Abschluss angezeigten Link öffnen
 und das zuvor angelegte Dashboard-Benutzerkonto verwenden. Das sichere
 HTTPS-Sitzungscookie wird nach der verbindlichen HTTPS-Aktivierung verwendet.
+Das Dashboard-Passwort wurde beim Setup selbst festgelegt und lässt sich nicht
+auslesen. Bei Bedarf kann es auf dem Host neu gesetzt werden. Die beim
+verwalteten Dienst-Stack erzeugten NPM- und Technitium-Zugangsdaten stehen
+in geschützten Dateien. Die Abschlussanzeige nennt die passenden Befehle
+zum Anzeigen im privaten Host-Terminal. Die Ausgabe enthält Passwörter und
+gehört nicht in geteilte Terminals, Bildschirmaufnahmen oder Protokolle.
+Wurden die Passwörter direkt in den Diensten geändert, können die gespeicherten
+Werte veraltet sein.
 Im HTTP-Modus unter **Einstellungen** zuerst **HTTPS einrichten** wählen.
 Danach die HTTPS-Adresse öffnen, erneut anmelden und **HTTPS verbindlich
 aktivieren** wählen. Bestehende Sitzungen werden dabei beendet.
