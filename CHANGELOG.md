@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.7.1 – Stabil
+
+- Korrigiert Sicherung und geschützte Einrichtung für bestehende Portainer-Installationen.
+- Berücksichtigt das interne CA-Dienstpasswort im Rechteplan und beim Rückweg.
+- Behandelt eine Sekunde Laufzeitabweichung bei unveränderter Root.
+
+Siehe [Release Notes](docs/release-notes-v0.7.1.md).
+
 ## v0.7.0 – Stabil
 
 - Stabile Veröffentlichung der geführten CA-Verwaltung nach dem

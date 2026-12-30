@@ -37,18 +37,34 @@ class TransitionTests(unittest.TestCase):
         for name, cert in (("old", self.old), ("new", self.new), ("inter", self.inter)):
             (self.path / name).write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
-    def cert(self, name, issuer=None, signer=None, ca=False):
+    def cert(self, name, issuer=None, signer=None, ca=False, expires=None):
         key = ec.generate_private_key(ec.SECP256R1())
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
         now = datetime.now(timezone.utc)
         builder = (x509.CertificateBuilder().subject_name(subject)
                    .issuer_name(issuer.subject if issuer else subject).public_key(key.public_key())
                    .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1))
-                   .not_valid_after(now + timedelta(days=100))
+                   .not_valid_after(expires or now + timedelta(days=100))
                    .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True))
         if not ca:
             builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
         return builder.sign(signer or key, hashes.SHA256()), key
+
+    def test_existing_root_one_second_expiry_rounding(self):
+        expiry = self.old.not_valid_after.replace(tzinfo=timezone.utc)
+        for seconds in (1, 2):
+            inter, _ = self.cert("Existing Intermediate", self.old, self.old_key, ca=True,
+                                 expires=expiry + timedelta(seconds=seconds))
+            path = self.path / ("inter-" + str(seconds))
+            path.write_bytes(inter.public_bytes(serialization.Encoding.PEM))
+            if seconds == 1:
+                self.transition.prepare(self.path / "old", self.path / "old", path, self.path / "allowed")
+                self.transition.verify(self.path / "allowed")
+                with self.assertRaises(ValueError):
+                    self.transition.prepare(self.path / "new", self.path / "old", path, self.path / "new-root")
+            else:
+                with self.assertRaises(ValueError):
+                    self.transition.prepare(self.path / "old", self.path / "old", path, self.path / "rejected")
 
     def test_prepare_verify_and_tamper(self):
         dest = self.path / "transition"

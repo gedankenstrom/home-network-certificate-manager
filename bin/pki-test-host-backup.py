@@ -17,11 +17,13 @@ import time
 
 CONTAINERS = ("technitium-dns-server", "step-ca", "nginx-proxy-manager",
               "cert-manager-backend-1", "cert-manager-frontend-1")
-STOP_ORDER = tuple(reversed(CONTAINERS))
+MANAGER_PAIRS = (
+    ("cert-manager-backend-1", "cert-manager-frontend-1"),
+    ("cert-manager-github-backend-1", "cert-manager-github-frontend-1"),
+)
 TIMERS = ("cert-manager-renew.timer", "npm-token-refresh.timer")
 AGENT = "cert-manager-host-agent.service"
 JOURNAL = Path("/root/hnc-pki-test-backup-resume.json")
-STEP = Path("/opt/hnc-services/step")
 ACME = Path("/var/lib/cert-manager/acme")
 VOLUME_TARGETS = {"npm": ("nginx-proxy-manager", "/data"),
                   "npm-letsencrypt": ("nginx-proxy-manager", "/etc/letsencrypt"),
@@ -45,40 +47,87 @@ def test_host(expected):
         raise ValueError("Test-VM nicht eindeutig zugeordnet.")
 
 
+def container_names():
+    """Accept only a complete, unambiguous supported dashboard pair."""
+    running = set(run("docker", "ps", "--format", "{{.Names}}").stdout.splitlines())
+    pairs = [pair for pair in MANAGER_PAIRS if set(pair).issubset(running)]
+    if len(pairs) != 1 or any(n in running for pair in MANAGER_PAIRS
+                              if pair != pairs[0] for n in pair):
+        raise ValueError("Dashboard-Container nicht eindeutig zugeordnet.")
+    return CONTAINERS[:3] + pairs[0]
+
+
+def mount_source(info, target, directory=True):
+    matches = [m for m in info.get("Mounts", []) if m.get("Destination") == target]
+    if len(matches) != 1:
+        raise ValueError("Mount fehlt oder ist mehrdeutig.")
+    path = Path(matches[0]["Source"])
+    if (not path.is_absolute() or path != path.resolve()
+            or not (path.is_dir() if directory else path.is_file())):
+        raise ValueError("Mount-Pfad ungültig.")
+    return path
+
+
+def ca_password(objects):
+    info = objects["step-ca"]
+    mounts = info.get("Mounts", [])
+    if any(m.get("Destination", "").startswith("/home/step/") for m in mounts):
+        raise ValueError("Zusätzliche CA-Mounts benötigen eine gesonderte Prüfung.")
+    # Some installations pass a file inside the CA mount to step-ca.
+    # Never infer a password path or read a password from the container environment.
+    args = info.get("Args") or []
+    paths = []
+    for i, arg in enumerate(args):
+        if arg == "--password-file" and i + 1 < len(args):
+            paths.append(args[i + 1])
+        elif isinstance(arg, str) and arg.startswith("--password-file="):
+            paths.append(arg.split("=", 1)[1])
+    if not paths:
+        return mount_source(info, "/run/secrets/step-password", directory=False)
+    if len(paths) != 1 or not isinstance(paths[0], str):
+        raise ValueError("CA-Passwortdatei nicht eindeutig zugeordnet.")
+    if paths[0] == "/run/secrets/step-password":
+        return mount_source(info, "/run/secrets/step-password", directory=False)
+    path = Path(paths[0])
+    if not path.is_absolute() or ".." in path.parts or not path.is_relative_to("/home/step"):
+        raise ValueError("CA-Passwortdatei liegt außerhalb des CA-Mounts.")
+    step = mount_source(info, "/home/step")
+    target = step / path.relative_to("/home/step")
+    if target != target.resolve() or not target.is_file():
+        raise ValueError("CA-Passwortdatei fehlt oder enthält einen symbolischen Pfad.")
+    return target
+
+
 def inspect():
-    if (STEP / "secrets/root_ca_key").exists() or (STEP / "secrets/root_ca_key").is_symlink():
-        raise ValueError("Privater Root-Schlüssel auf dem Host. Offline sichern und getrennt prüfen.")
-    if not Path("/opt/hnc-services/secrets/step-password").is_file():
-        raise ValueError("Geschützte CA-Passwortdatei fehlt; Sicherungsumfang prüfen.")
-    objects = json.loads(run("docker", "inspect", *CONTAINERS).stdout)
+    names = container_names()
+    objects = json.loads(run("docker", "inspect", *names).stdout)
     by_name = {obj["Name"].lstrip("/"): obj for obj in objects}
-    if set(by_name) != set(CONTAINERS) or not all(o["State"]["Running"] for o in objects):
-        raise ValueError("Alle ausgewählten Testcontainer müssen laufen.")
+    if set(by_name) != set(names) or not all(o["State"]["Running"] for o in objects):
+        raise ValueError("Alle ausgewählten Container müssen laufen.")
+    if any(m.get("Destination", "").startswith("/home/step/")
+           for m in by_name["step-ca"].get("Mounts", [])):
+        raise ValueError("Zusätzliche CA-Mounts benötigen eine gesonderte Prüfung.")
+    step = mount_source(by_name["step-ca"], "/home/step")
+    ca_password(by_name)
+    if (step / "secrets/root_ca_key").exists() or (step / "secrets/root_ca_key").is_symlink():
+        raise ValueError("Privater Root-Schlüssel auf dem Host. Offline sichern und getrennt prüfen.")
     def mount(name, target):
-        matches = [m for m in by_name[name]["Mounts"] if m["Destination"] == target]
-        if len(matches) != 1:
-            raise ValueError("Mount fehlt oder ist mehrdeutig.")
-        path = Path(matches[0]["Source"])
-        if not path.is_absolute() or path != path.resolve() or not path.is_dir():
-            raise ValueError("Mount-Pfad ungültig.")
-        return path
-    if mount("step-ca", "/home/step") != STEP:
-        raise ValueError("CA-Mount stimmt nicht überein.")
-    sources = {"step": STEP, "acme": ACME}
+        return mount_source(by_name[name], target)
+    sources = {"step": step, "acme": ACME}
     for label, (name, target) in VOLUME_TARGETS.items():
         sources["manager/technitium" if label == "dns" else label] = mount(name, target)
-    config = json.loads((STEP / "config/ca.json").read_text())
+    config = json.loads((step / "config/ca.json").read_text())
     db = config.get("db") or {}
     db_path = str(db.get("dataSource", ""))
     if (db.get("type") != "badgerv2" or db_path != "/home/step/db"
-            or ".." in Path(db_path).parts or not (STEP / Path(db_path).relative_to("/home/step")).is_dir()):
+            or ".." in Path(db_path).parts or not (step / Path(db_path).relative_to("/home/step")).is_dir()):
         raise ValueError("CA-Datenbank benötigt ein gesondertes Sicherungsverfahren.")
     env = by_name["nginx-proxy-manager"]["Config"].get("Env") or []
     if any(v.startswith(("DB_MYSQL_HOST=", "DB_POSTGRES_HOST=")) and v.split("=", 1)[1] for v in env):
         raise ValueError("Externe NPM-Datenbank benötigt eine gesonderte Sicherung.")
     if not (sources["npm"] / "database.sqlite").is_file():
         raise ValueError("Lokale NPM-Datenbank fehlt.")
-    if not ACME.is_dir() or not all((STEP / p).is_file() for p in (
+    if not ACME.is_dir() or not all((step / p).is_file() for p in (
             "config/ca.json", "certs/root_ca.crt", "certs/intermediate_ca.crt",
             "secrets/intermediate_ca_key")):
         raise ValueError("Erforderliche Sicherungsdaten fehlen.")
@@ -147,14 +196,16 @@ def copy_tree(source, destination, logical, metadata):
 
 
 def resume(record):
-    if (set(record.get("containers", {})) != set(CONTAINERS)
+    names = set(record.get("containers", {}))
+    pairs = [pair for pair in MANAGER_PAIRS if names == set(CONTAINERS[:3] + pair)]
+    if (len(pairs) != 1
             or not all(re.fullmatch(r"[0-9a-f]{64}", v) for v in record["containers"].values())
             or not isinstance(record.get("units"), list)
             or not set(record["units"]).issubset({AGENT, *TIMERS})):
         raise ValueError("Neustart-Journal ungültig.")
     failures = []
-    for name in CONTAINERS:
-        if name == "cert-manager-backend-1" and AGENT in record["units"]:
+    for name in CONTAINERS[:3] + pairs[0]:
+        if name == pairs[0][0] and AGENT in record["units"]:
             try:
                 run("systemctl", "start", AGENT)
             except (ValueError, OSError, subprocess.SubprocessError):
@@ -219,7 +270,9 @@ def main():
         if active(unit):
             raise ValueError("Ein Schreibdienst läuft noch: " + unit)
     units = [u for u in (AGENT, *TIMERS) if active(u)]
-    record = {"containers": {n: objects[n]["Id"] for n in CONTAINERS}, "units": units}
+    names = tuple(objects)
+    backend, frontend = next(pair for pair in MANAGER_PAIRS if set(pair).issubset(names))
+    record = {"containers": {n: objects[n]["Id"] for n in names}, "units": units}
     print("Die Testcontainer und aktive Erneuerungs-/Agent-Dienste werden kurz angehalten.")
     print("Bei Unterbrechung kann der Neustart mit der Aktion resume erneut angefordert werden.", flush=True)
     if not sys.stdin.isatty() or input("Mit SICHERN bestätigen: ") != "SICHERN":
@@ -241,21 +294,20 @@ def main():
             for unit in ("cert-manager-renew.service", "npm-token-refresh.service"):
                 if active(unit):
                     raise ValueError("Ein Schreibdienst läuft noch: " + unit)
-            for name in ("cert-manager-frontend-1", "cert-manager-backend-1",
-                         "nginx-proxy-manager"):
+            for name in (frontend, backend, "nginx-proxy-manager"):
                 run("docker", "stop", "--time", "60", name)
             if AGENT in units:
                 run("systemctl", "stop", AGENT)
             for name in ("step-ca", "technitium-dns-server"):
                 run("docker", "stop", "--time", "60", name)
-            if any(json.loads(run("docker", "inspect", n).stdout)[0]["State"]["Running"] for n in CONTAINERS):
+            if any(json.loads(run("docker", "inspect", n).stdout)[0]["State"]["Running"] for n in names):
                 raise ValueError("Nicht alle Testcontainer sind gestoppt.")
             print("Testdienste gestoppt. Kopiere Daten geschützt.", flush=True)
             metadata = {}
             for target, source in sources.items():
                 copy_tree(source, snapshot / target, target, metadata)
             extras = [Path("/etc/cert-manager"), Path("/opt/cert-manager/.env"),
-                      Path("/opt/hnc-services/secrets/step-password")]
+                      ca_password(objects)]
             extras += sorted(Path("/etc/systemd/system").glob("cert-manager*"))
             extras += sorted(Path("/etc/systemd/system").glob("npm-token-refresh*"))
             for source in extras:

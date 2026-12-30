@@ -285,7 +285,7 @@ def run_locked():
             if helper.active(unit):
                 raise ValueError('busy')
         units = [u for u in (helper.AGENT, *helper.TIMERS) if helper.active(u)]
-        record = {'containers': {n: objects[n]['Id'] for n in helper.CONTAINERS}, 'units': units}
+        record = {'containers': {n: obj['Id'] for n, obj in objects.items()}, 'units': units}
         write_json(JOURNAL, record)
         snapshot.mkdir(mode=0o700)
         for part in vault.PARTS:
@@ -307,15 +307,17 @@ def run_locked():
             live = {target: source for target, source in sources.items()
                     if target in ('npm', 'npm-letsencrypt', 'manager/technitium')}
             initial = {target: online.scan(source) for target, source in live.items()}
+            sqlite_snapshots = {}
             for target, source in sources.items():
                 if target in ('npm', 'npm-letsencrypt', 'manager/technitium'):
-                    online.copy_live(source, snapshot / target, target, metadata, helper.copy_tree)
+                    sqlite_snapshots[target] = online.copy_live(
+                        source, snapshot / target, target, metadata, helper.copy_tree)
                 else:
                     helper.copy_tree(source, snapshot / target, target, metadata)
             for target, source in live.items():
-                online.validate_unchanged(initial[target], online.scan(source))
+                online.validate_unchanged(initial[target], online.scan(source), sqlite_snapshots[target])
             extras = [Path('/etc/cert-manager'), Path('/opt/cert-manager/.env'),
-                      Path('/opt/hnc-services/secrets/step-password')]
+                      helper.ca_password(objects)]
             extras += sorted(Path('/etc/systemd/system').glob('cert-manager*'))
             extras += sorted(Path('/etc/systemd/system').glob('npm-token-refresh*'))
             for source in extras:

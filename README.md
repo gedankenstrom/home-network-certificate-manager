@@ -4,8 +4,8 @@ Der Home Network Certificate Manager verwaltet TLS-Zertifikate für private
 Netze. Er beantragt sie über ACME bei Smallstep CA, nutzt Technitium DNS für
 die DNS-01-Prüfung und stellt sie in Nginx Proxy Manager (NPM) bereit.
 
-Die aktuelle stabile Version ist **v0.7.0**. Die
-[Release Notes](docs/release-notes-v0.7.0.md) beschreiben den Umfang.
+Die aktuelle stabile Version ist **v0.7.1**. Die
+[Release Notes](docs/release-notes-v0.7.1.md) beschreiben den Umfang.
 Weitere Änderungen stehen im [Änderungsverlauf](CHANGELOG.md).
 Die [Release-Prüfung zu rc.1](docs/release-reife-v0.7.0-rc.1.md) enthält den
 damaligen Prüfstand.
@@ -56,7 +56,7 @@ sudo apt install -y ca-certificates curl git python3 bash jq openssl \
 ### 1. Projekt installieren
 
 ```bash
-git clone --branch v0.7.0 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.7.1 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```

@@ -11,7 +11,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 
 COPYFILE_DISABLE=1 tar "${options[@]}" -czf "$output" -C "$project" \
-  --exclude='.git' --exclude='node_modules' --exclude='dist' --exclude='__pycache__' \
+  --exclude='.git' --exclude='node_modules' --exclude='dist' --exclude='__pycache__' --exclude='*.tsbuildinfo' \
   --exclude='.DS_Store' --exclude='._*' --exclude='*/._*' \
   --exclude='*.key' --exclude='*.pem' --exclude='*.p12' --exclude='*.pfx' \
   --exclude='*.crt' --exclude='*.cer' --exclude='*.csr' --exclude='*.age' \

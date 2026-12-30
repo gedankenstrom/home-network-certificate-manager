@@ -382,7 +382,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
             <div className="account-info"><span>Angemeldet als</span><strong title={session.username}>{session.username}</strong></div>
             <button type="button" title="Abmelden" aria-label="Abmelden" onClick={() => void logout()}><LogOut size={17} /></button>
           </div>
-          <div className="version">VERSION 0.7.0</div>
+          <div className="version">VERSION 0.7.1</div>
         </div>
       </aside>
 

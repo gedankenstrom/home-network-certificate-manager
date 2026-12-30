@@ -74,3 +74,24 @@ class StepLayoutTests(unittest.TestCase):
         replacement.write_text("different")
         replacement.replace(file)
         self.assertNotEqual(self.invoke("restore", "RESTORE " + digest).returncode, 0)
+
+    def test_internal_password_is_journalled_and_restored(self):
+        password = self.step / "secrets/password"
+        password.write_text("test fixture")
+        password.chmod(0o600)
+        os.chown(password, 65534, 65534)
+        command = [sys.executable, "-B", str(SCRIPT), "--step-directory", str(self.step),
+                   "--service-uid", "65534", "--service-gid", "65534",
+                   "--journal", str(self.journal), "--include-internal-password"]
+        def invoke(action, confirm=""):
+            return subprocess.run([*command, action, "--confirm", confirm],
+                                  capture_output=True, text=True)
+        result = invoke("plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        digest = result.stdout.split("SHA-256: ")[1].splitlines()[0]
+        self.assertEqual(invoke("apply", "APPLY " + digest).returncode, 0)
+        self.assertEqual(password.stat().st_uid, 0)
+        self.assertEqual(stat.S_IMODE(password.stat().st_mode), 0o640)
+        self.assertEqual(invoke("restore", "RESTORE " + digest).returncode, 0)
+        self.assertEqual(password.stat().st_uid, 65534)
+        self.assertEqual(stat.S_IMODE(password.stat().st_mode), 0o600)

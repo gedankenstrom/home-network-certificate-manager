@@ -7,6 +7,8 @@ import sqlite3
 import stat
 import time
 
+QUERY_LOG_DB = "apps/Query Logs (Sqlite)/querylogs.db"
+
 
 def info_key(info):
     return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns)
@@ -88,13 +90,30 @@ def copy_log(source, destination, before):
             raise ValueError("Logdatei wurde verändert.")
 
 
-def validate_unchanged(before, after):
+def validate_unchanged(before, after, sqlite_snapshots=()):
+    # Technitium continuously writes its query log. Its SQLite backup is
+    # consistent even while the database and its journal are changing.
+    # Configuration databases and all other files retain the strict checks.
+    volatile = set(sqlite_snapshots) & {QUERY_LOG_DB}
+    ignored_sqlite = set()
+    for name in volatile:
+        a, b = before.get(name), after.get(name)
+        if not a or not b or not stat.S_ISREG(a[2]) or a[:3] != b[:3]:
+            raise ValueError("SQLite-Abfrageprotokoll wurde ausgetauscht.")
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = name + suffix
+            for scan in (before, after):
+                if sidecar in scan and not stat.S_ISREG(scan[sidecar][2]):
+                    raise ValueError("SQLite-Begleitdatei ist keine reguläre Datei.")
+            ignored_sqlite.add(sidecar)
     databases = {name[:-4] for name in before if name.endswith("-shm")}
-    ignored = {name + "-shm" for name in databases if name in before}
+    ignored = {name + "-shm" for name in databases if name in before} | ignored_sqlite
     if set(before) - ignored != set(after) - ignored:
         raise ValueError("Dienstdateien wurden während der Sicherung angelegt oder entfernt.")
     for name in set(before) - ignored:
         a, b = before[name], after[name]
+        if name in volatile:
+            continue
         if a == b:
             continue
         if log_file(name) and stat.S_ISREG(a[2]) and a[:3] == b[:3] and b[3] >= a[3]:
@@ -129,4 +148,6 @@ def copy_live(source, destination, logical, metadata, copy_regular):
             continue
         metadata[label] = {"uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode),
                            "mtime_ns": info.st_mtime_ns, "device": info.st_dev, "inode": info.st_ino}
-    validate_unchanged(before, scan(source))
+    snapshots = databases & {QUERY_LOG_DB}
+    validate_unchanged(before, scan(source), snapshots)
+    return snapshots
