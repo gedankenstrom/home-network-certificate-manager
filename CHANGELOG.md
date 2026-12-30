@@ -1,5 +1,14 @@
 # Änderungsverlauf
 
+## v0.7.0-rc.2 – Release Candidate
+
+- Geführte Einrichtung und Prüfung verschlüsselter Sicherungen verbessert.
+- Sicherungsdownload und CA-Planprüfung nach Unterbrechungen fortsetzbar.
+- Öffentliche Sicherungsschlüssel werden bei der Einrichtung bewusst ausgewählt.
+- Offline-Prüfwerkzeug und Installationspaket aktualisiert.
+
+Siehe [Release Notes](docs/release-notes-v0.7.0-rc.2.md).
+
 ## v0.7.0-rc.1 – Release Candidate
 
 - Geführte Verwaltung der Zertifizierungsstellen mit einheitlichen Karten,

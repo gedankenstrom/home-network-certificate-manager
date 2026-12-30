@@ -19,5 +19,5 @@ COPYFILE_DISABLE=1 tar "${options[@]}" -czf "$output" -C "$project" \
   --exclude='.npmrc' --exclude='host-agent/api-token' --exclude='host-agent/token' \
   --exclude='host-agent/credentials' --exclude='config/host-agent.env' \
   --exclude='config/npm-deploy.env' --exclude='config/npm-credentials' \
-  backend frontend bin host-agent config systemd docs portainer compose.yaml \
+  backend frontend bin host-agent config systemd docs portainer tools compose.yaml \
   compose.lan.yaml .env.example README.md LICENSE SECURITY.md CHANGELOG.md
