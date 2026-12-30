@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## v0.7.2 – Stabil
+
+- Der CA-Assistent setzt eine Ausführung nach dem Neuladen nur bei einem passenden, vom Host bestätigten Auftrag fort.
+- Unbestätigte Starts und nicht erreichbare Host-Status werden getrennt angezeigt.
+
+Siehe [Release Notes](docs/release-notes-v0.7.2.md).
+
 ## v0.7.1 – Stabil
 
 - Korrigiert Sicherung und geschützte Einrichtung für bestehende Portainer-Installationen.

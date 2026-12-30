@@ -23,12 +23,12 @@ Der Installer kann die benötigten Dienste neu einrichten oder vorhandene anbind
 
 ## Installation
 
-Auf dem Debian-Host den gewünschten Release-Tag laden und den Installer starten. Der folgende Aufruf verwendet v0.7.1.
+Auf dem Debian-Host den gewünschten Release-Tag laden und den Installer starten. Der folgende Aufruf verwendet v0.7.2.
 
 ```bash
 sudo apt update
 sudo apt install -y git ca-certificates
-git clone --branch v0.7.1 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.7.2 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
@@ -90,4 +90,4 @@ Bei Portainer stattdessen den veröffentlichten Image-Tag in `HNC_VERSION` setze
 
 ## Lizenz und Release
 
-Das Projekt steht unter der [MIT-Lizenz](LICENSE). Aktuelles stabiles Release ist [v0.7.1](https://github.com/gedankenstrom/home-network-certificate-manager/releases/tag/v0.7.1).
+Das Projekt steht unter der [MIT-Lizenz](LICENSE). Aktuelles stabiles Release ist [v0.7.2](https://github.com/gedankenstrom/home-network-certificate-manager/releases/tag/v0.7.2).
