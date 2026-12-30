@@ -54,6 +54,16 @@ def key_fingerprint(path):
     return hashlib.sha256(der).hexdigest()
 
 
+def layout_arguments(step, password, uid, gid, journal):
+    common = ['--step-directory', str(step), '--service-uid', str(uid),
+              '--service-gid', str(gid), '--journal', str(journal)]
+    if password == step / 'secrets/password':
+        common.append('--include-internal-password')
+    elif password.is_relative_to(step):
+        raise ValueError('Interner Passwortpfad benötigt einen gesonderten Rechteplan.')
+    return common
+
+
 def preview(receipt, public):
     if os.geteuid() != 0:
         raise ValueError('Root erforderlich.')
@@ -87,8 +97,7 @@ def preview(receipt, public):
         settings['container'], step, settings['url'], proof['root_sha256'])
     uid, gid = setup.service_ids(settings['container'])
     journal = Path('/root') / ('hnc-pki-layout-' + secrets.token_hex(16) + '.json')
-    common = ['--step-directory', str(step), '--service-uid', str(uid),
-              '--service-gid', str(gid), '--journal', str(journal)]
+    common = layout_arguments(step, Path(settings['password']), uid, gid, journal)
     tool = ['/usr/bin/python3', str(setup.PROJECT / 'bin/pki-step-layout.py')]
     output = subprocess.check_output([*tool, 'plan', *common], text=True, timeout=60)
     match = re.search(r'Rechteplan SHA-256: ([0-9a-f]{64})', output)
@@ -109,7 +118,7 @@ def apply(receipt, public, expected, confirmed):
     setup = module('pki-protected-setup.py')
     backup = module('pki-wizard-backup.py')
     approval = setup.module('pki-host-migration.py').approval
-    journal = Path(common[-1])
+    journal = Path(common[7])
     PROOF.mkdir(mode=0o700)
     changed = False
     try:
@@ -159,13 +168,15 @@ def recover():
     approval.protected(pending, 0, private=True)
     record = json.loads(pending.read_bytes())
     common, layout = record['common'], record['layout']
-    if (len(common) != 8 or common[::2] != ['--step-directory', '--service-uid', '--service-gid', '--journal']
+    if (not isinstance(common, list) or len(common) not in (8, 9)
+            or (len(common) == 9 and common[8] != '--include-internal-password')
+            or common[:8:2] != ['--step-directory', '--service-uid', '--service-gid', '--journal']
             or not re.fullmatch('[0-9a-f]{64}', layout)
-            or not re.fullmatch(r'/root/hnc-pki-layout-[0-9a-f]{32}\.json', common[-1])):
+            or not re.fullmatch(r'/root/hnc-pki-layout-[0-9a-f]{32}\.json', common[7])):
         raise ValueError('Rechtejournal ungültig.')
     if setup.STAGE.exists() or setup.BASE.exists():
         raise ValueError('Unterbrochene Einrichtung mit vorhandenen Plänen. Administration prüfen lassen.')
-    journal = Path(common[-1])
+    journal = Path(common[7])
     if journal.exists():
         tool = ['/usr/bin/python3', str(setup.PROJECT / 'bin/pki-step-layout.py')]
         subprocess.run([*tool, 'restore', *common, '--confirm', 'RESTORE ' + layout], check=True, timeout=60)

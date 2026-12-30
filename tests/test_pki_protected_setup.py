@@ -88,7 +88,8 @@ class SetupTests(unittest.TestCase):
             step = Path(temp)
             step.chmod(0o777)
             args = SimpleNamespace(step_directory=step, apply_layout=True, archive=step/'archive',
-                                   receipt=step/'receipt', public_key=step/'public')
+                                   receipt=step/'receipt', public_key=step/'public',
+                                   password_file=step.parent/'password')
             approval = SimpleNamespace(protected=lambda path, uid: path,
                                        load_receipt=lambda *a: (_ for _ in ()).throw(ValueError('Nachweis ungültig')))
             with (patch.object(setup, 'module', return_value=SimpleNamespace(approval=approval)),

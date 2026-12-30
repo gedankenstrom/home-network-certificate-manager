@@ -115,17 +115,20 @@ def discover_host():
         info = json.loads(subprocess.check_output(['docker', 'inspect', ident], timeout=20))[0]
         mounts = info.get('Mounts', [])
         steps = [m for m in mounts if m.get('Destination') == '/home/step']
-        passwords = [m for m in mounts if m.get('Destination') == '/run/secrets/step-password']
-        if len(steps) == len(passwords) == 1:
-            matches.append((info['Name'].lstrip('/'), steps[0]['Source'], passwords[0]['Source']))
+        if len(steps) == 1:
+            matches.append(info)
     if len(matches) != 1:
         raise ValueError('CA nicht eindeutig.')
+    info = matches[0]
+    layout = module('pki-test-host-backup.py')
+    step = layout.mount_source(info, '/home/step')
+    password = layout.ca_password({'step-ca': info})
     batch = module('pki-renew-batch.py')
     address = urlsplit(batch.settings(batch.NPM_ENV).get('ACME_SERVER_URL', ''))
     if address.scheme != 'https' or not address.hostname or address.username or address.password:
         raise ValueError('CA-Adresse nicht eindeutig.')
-    name, step, password = matches[0]
-    return {'step': step, 'container': name, 'password': password, 'url': 'https://' + address.netloc}
+    return {'step': str(step), 'container': info['Name'].lstrip('/'), 'password': str(password),
+            'url': 'https://' + address.netloc}
 
 
 def validate_stage():
@@ -174,8 +177,15 @@ def prepare_layout(args):
     host = module('pki-host-migration.py')
     approval = host.approval
     step = args.step_directory.absolute()
+    password = args.password_file.absolute()
+    internal_password = password == step / 'secrets/password'
+    if password.is_relative_to(step) and not internal_password:
+        raise ValueError('Interner Passwortpfad benötigt einen gesonderten Rechteplan.')
+    checked = [step, step / 'config', step / 'certs', step / 'secrets']
+    if internal_password:
+        checked.append(password)
     if all((p.stat().st_uid == 0 and not p.stat().st_mode & 0o022)
-           for p in (step, step / 'config', step / 'certs', step / 'secrets')):
+           for p in checked):
         return None
     if not args.apply_layout:
         raise ValueError('CA-Dateirechte müssen zuerst geschützt werden.')
@@ -187,6 +197,8 @@ def prepare_layout(args):
     uid, gid = service_ids(args.container)
     journal = Path('/root') / ('hnc-pki-layout-' + secrets.token_hex(16) + '.json')
     common = ['--step-directory', str(step), '--service-uid', str(uid), '--service-gid', str(gid), '--journal', str(journal)]
+    if internal_password:
+        common.append('--include-internal-password')
     tool = [sys.executable, str(PROJECT / 'bin/pki-step-layout.py')]
     output = subprocess.check_output([*tool, 'plan', *common], text=True, timeout=60)
     digest = output.splitlines()[0].split()[-1]

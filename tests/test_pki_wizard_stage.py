@@ -11,6 +11,16 @@ spec.loader.exec_module(stage)
 
 
 class StageTests(unittest.TestCase):
+    def test_layout_includes_only_expected_internal_password(self):
+        step = Path('/opt/step-ca')
+        journal = Path('/root/hnc-pki-layout-' + 'a' * 32 + '.json')
+        internal = stage.layout_arguments(step, step / 'secrets/password', 1000, 1000, journal)
+        self.assertEqual(internal[7:], [str(journal), '--include-internal-password'])
+        external = stage.layout_arguments(step, Path('/opt/hnc-services/secrets/step-password'), 1000, 1000, journal)
+        self.assertEqual(len(external), 8)
+        with self.assertRaises(ValueError):
+            stage.layout_arguments(step, step / 'secrets/other', 1000, 1000, journal)
+
     def test_setup_socket_never_returns_child_output(self):
         import subprocess
         import sys

@@ -56,8 +56,15 @@ def validate(current, new, intermediate):
         def expiry(path):
             value = openssl("x509", "-in", path, "-noout", "-enddate").decode().strip().split("=", 1)[1]
             return email.utils.parsedate_to_datetime(value)
-        if expiry(inter_path) > expiry(new_path):
-            raise ValueError("Intermediate darf nicht länger als die Root gelten.")
+        root_expiry, intermediate_expiry = expiry(new_path), expiry(inter_path)
+        if intermediate_expiry > root_expiry:
+            # Existing chains can be issued one second apart. Only tolerate
+            # that rounding difference for an unchanged root. Trust still
+            # expires at the root's notAfter.
+            import datetime
+            same_root = fingerprint(current) == fingerprint(new)
+            if not same_root or intermediate_expiry - root_expiry > datetime.timedelta(seconds=1):
+                raise ValueError("Intermediate darf nicht länger als die Root gelten.")
         if fingerprint(new) == fingerprint(intermediate):
             raise ValueError("Root und Intermediate müssen verschieden sein.")
 

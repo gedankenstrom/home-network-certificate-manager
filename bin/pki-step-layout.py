@@ -136,8 +136,13 @@ def main():
     parser.add_argument("--service-uid", type=int, required=True)
     parser.add_argument("--service-gid", type=int, required=True)
     parser.add_argument("--journal", type=Path, required=True)
+    parser.add_argument("--include-internal-password", action="store_true",
+                        help="Auch secrets/password in den protokollierten Rechteplan aufnehmen")
     parser.add_argument("--confirm", default="")
     args = parser.parse_args()
+    global FILES
+    if args.include_internal_password:
+        FILES = (*FILES, "secrets/password")
     if sys.platform != "linux" or os.geteuid() != 0 or args.service_uid <= 0 or args.service_gid <= 0:
         parser.error("Linux, root und eine unprivilegierte Dienstkennung erforderlich.")
     fds = {}
