@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.8.6 – Stabil
+
+- Externes HTTPS an die zentralen Farben und Komponenten des Dashboards angleichen.
+- Tailscale-Anfragen über eine gemeinsame Frontend-Anbindung führen.
+- Die optionale OAuth-Geräteverwaltung bei der Installation zur Einrichtung anbieten.
+
+Siehe [Release Notes](docs/release-notes-v0.8.6.md).
+
 ## v0.8.5 – Stabil
 
 - NPM-Ziele direkt beim Vorbereiten einer HTTPS-Freigabe auswählen.
