@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink, Globe, Network, Plus, RefreshCw, ShieldCheck, Copy, Settings, LockKeyhole, Power, Radio, Server, ChevronDown, X, Trash2, ArrowRight, SlidersHorizontal, Tag } from "lucide-react";
-import { apiFetch } from "./api";
+import { AlertTriangle, CheckCircle2, ExternalLink, Globe, Network, Plus, RefreshCw, ShieldCheck, Copy, Settings, LockKeyhole, Power, Radio, Server, ChevronDown, X, Trash2, ArrowRight, PencilLine, Tag } from "lucide-react";
+import { tailscaleAction, tailscaleStatus } from "./tailscaleApi";
 import { waitForHttps, type HttpsCheck, type Readiness } from "./httpsReadiness";
 import { certificateNameOptions, enrollmentAllowed, type EnrollmentRule } from "./networkEnrollment";
 import { TailscaleSettings, defaultTailscalePreferences, suggestedTailscaleName, type TailscalePreferences } from "./TailscaleSettings";
 
 type Target = { container: string; ports: number[]; local_url?: string };
+type TargetKind = "network" | "npm" | "manual";
 type NetworkTarget = { name: string; address: string; ports: number[]; scheme?: "http" | "https" };
 type Service = { id: string; name: string; container: string; port: number; kind?: "network"; mode: "off" | "serve" | "funnel" | "unknown" | "blocked"; status: string; url: string; auth_url: string; tailnet?: string };
 type NpmTarget = { domain: string; address: string; port: number; scheme: "http" | "https" };
@@ -23,12 +24,8 @@ function HttpsReadiness({ id }: { id: string }) {
       setState(old => old.phase === "checking" ? { ...old, phase: "timeout", elapsed: 180_000 } : old);
     }, 180_000);
     void waitForHttps(async signal => {
-      const response = await apiFetch("/api/tailscale/action", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "check", id }), signal,
-      });
-      if (!response.ok) return { reachable: false };
-      return await response.json() as HttpsCheck;
+      try { return await tailscaleAction<HttpsCheck>("check", { id }, signal); }
+      catch { return { reachable: false }; }
     }, setState, controller.signal).finally(() => window.clearTimeout(deadline));
     return () => { controller.abort(); window.clearTimeout(deadline); };
   }, [id, attempt]);
@@ -53,14 +50,13 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [manual, setManual] = useState(false);
-  const [network, setNetwork] = useState(false);
+  const [targetKind, setTargetKind] = useState<TargetKind>("network");
+  const network = targetKind === "network";
   const [target, setTarget] = useState("");
   const [port, setPort] = useState(0);
   const [name, setName] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [nameTouched, setNameTouched] = useState(false);
-  const [portTouched, setPortTouched] = useState(false);
   const [manageId, setManageId] = useState("");
   const [detailId, setDetailId] = useState("");
   const [publicId, setPublicId] = useState("");
@@ -82,37 +78,22 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
   const enrollmentAvailable = privateNetworks || !!data?.network_enrollment?.length;
   const allowedDevice = enrollmentAllowed(address, Number(devicePort), scheme, data?.network_enrollment ?? [], privateNetworks);
   const suggestedDeviceName = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(address) ? "geraet-" + address.replaceAll(".", "-") : "";
-  const dockerTargets = [...(data?.targets ?? [])];
-  for (const candidate of data?.discovered_targets ?? []) {
-    const existing = dockerTargets.find(t => t.container === candidate.container);
-    if (existing) {
-      const index = dockerTargets.indexOf(existing);
-      dockerTargets[index] = { ...existing, ports: [...new Set([...existing.ports, ...candidate.ports])] };
-    } else dockerTargets.push(candidate);
-  }
   const refresh = useCallback(async () => {
-    const response = await apiFetch("/api/tailscale/status");
-    const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error || result.detail || "Status nicht erreichbar.");
-    setData(result as Status);
+    const result = await tailscaleStatus<Status>();
+    setData(result);
     setPreferences(result.preferences ?? defaultTailscalePreferences);
   }, []);
   useEffect(() => {
     void refresh().catch(() => setError("Die optionale HTTPS-Verwaltung ist nicht erreichbar. Bitte die Host-Installation prüfen."));
   }, [refresh]);
-  const enrollmentOpen = enrolling || inlineEnrolling;
   const npmEnabled = data?.npm_proxy_suggestions === true;
-  const npmRequested = enrollmentOpen || (showAdd && network);
+  const npmRequested = enrolling || (showAdd && targetKind === "npm");
   useEffect(() => {
     if (!npmRequested || !npmEnabled) return;
     const controller = new AbortController();
     setNpmMessage("NPM-Ziele werden geladen …");
-    void apiFetch("/api/tailscale/action", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "npm_targets" }), signal: controller.signal,
-    }).then(async response => {
-      const result = await response.json();
-      if (!response.ok || result.error || !Array.isArray(result.targets)) throw new Error();
+    void tailscaleAction<{ targets: NpmTarget[] }>("npm_targets", {}, controller.signal).then(result => {
+      if (!Array.isArray(result.targets)) throw new Error();
       if (!controller.signal.aborted) {
         setNpmTargets(result.targets as NpmTarget[]);
         setNpmMessage(result.targets.length ? "" : "Keine passenden NPM-Ziele verfügbar.");
@@ -129,33 +110,26 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
     const timer = window.setInterval(() => { void refresh().catch(() => setError("Status derzeit nicht erreichbar.")); }, 12000);
     return () => window.clearInterval(timer);
   }, [waiting, refresh]);
-  async function act(payload: Record<string, unknown>, message: string) {
+  async function act(payload: Record<string, unknown>, message: string, refreshStatus = true) {
     setBusy(true); setError(""); setNotice("");
     try {
-      const response = await apiFetch("/api/tailscale/action", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-      });
-      const result = await response.json();
-      if (!response.ok || result.error) throw new Error(result.error || result.detail || "Aktion fehlgeschlagen.");
+      const { action, ...fields } = payload;
+      if (typeof action !== "string") throw new Error("Ungültige Aktion.");
+      await tailscaleAction(action, fields);
       setNotice(message);
-      await refresh();
+      if (refreshStatus) await refresh();
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Aktion fehlgeschlagen.");
       return false;
     } finally { setBusy(false); }
   }
-  function selectTarget(value: string) {
-    const t = dockerTargets.find(x => x.container === value);
-    setTarget(value); setPort(t?.ports[0] ?? 0);
-    setName(suggestedTailscaleName(value, preferences.name_prefix));
-  }
   function prepareNetworkTarget(targetName: string) {
     const targetInfo = data?.network_targets?.find(t => t.name === targetName);
     if (!targetInfo?.ports.length) return;
-    setShowAdd(true); setNetwork(true); setManual(false); setInlineEnrolling(false);
+    setShowAdd(true); setTargetKind("network"); setInlineEnrolling(false);
     setTarget(targetName); setPort(targetInfo.ports[0]); setName(suggestedTailscaleName(targetName, preferences.name_prefix));
-    setNameTouched(false); setPortTouched(false); setError("");
+    setNameTouched(false); setError("");
     window.requestAnimationFrame(() => {
       const field = document.getElementById("external-network-target");
       field?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -187,11 +161,14 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
       for (let i = 2; used.has(targetName); i++) targetName = `${base.slice(0, 57).replace(/-+$/g, "")}-${i}`;
       if (!await act({ action: "enroll", name: targetName, address: choice.address, port: choice.port,
         scheme: choice.scheme, ...(choice.scheme === "https" && tlsName ? { tls_name: tlsName } : {}),
-        confirmed: true }, "Netzwerkziel übernommen.")) return;
+        confirmed: true }, "Netzwerkziel übernommen.", false)) return;
     }
     if (await act({ action: "create", network_target: targetName, port: choice.port, name },
       "Gerät vorbereitet. Bitte bei Tailscale anmelden.")) {
       setShowAdd(false); setNpmSelection(""); setTarget(""); setPort(0); setName("");
+    } else if (!existing) {
+      // Enrollment may have succeeded even if creating the grant failed.
+      try { await refresh(); } catch { /* Keep the original action error visible. */ }
     }
   }
   async function mode(id: string, value: string) {
@@ -209,12 +186,14 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
           if (await act({ action: "enroll", name: deviceName || suggestedDeviceName, address, port: Number(devicePort), scheme,
             ...(scheme === "https" && tlsName ? { tls_name: tlsName } : {}), confirmed: true }, "Netzwerkgerät eingetragen. Noch keine HTTPS-Freigabe aktiv.")) {
             if (inline) {
-              setNetwork(true); setManual(false); setTarget(enrolledName); setPort(Number(devicePort)); setName(suggestedTailscaleName(enrolledName, preferences.name_prefix));
+              setTarget(enrolledName); setPort(Number(devicePort)); setName(suggestedTailscaleName(enrolledName, preferences.name_prefix));
               setInlineEnrolling(false); setNameTouched(false);
             } else {
               setEnrolling(false);
             }
-            setDeviceName(""); setCertificateName(""); setNpmSelection(""); setAddress(""); setDevicePort(""); setTlsName(""); setEnrollConsent(false);
+            setDeviceName(""); setCertificateName(""); setNpmSelection("");
+            if (!(inline && targetKind === "manual")) { setAddress(""); setDevicePort(""); setTlsName(""); }
+            setEnrollConsent(false);
           }
         }}>
           {!inline && npmEnabled && <label className="external-certificate-option">Ziel aus Nginx Proxy Manager (optional)
@@ -330,45 +309,56 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
           <fieldset className="external-target-kind">
             <legend>Art des Ziels</legend>
             <div className="external-kind-options">
-              {([false, true] as const).map(isNetwork => <label key={String(isNetwork)} className={network === isNetwork ? "selected" : ""}>
-                <input type="radio" name="external-target-kind" checked={network === isNetwork} onChange={() => {
-                  setNetwork(isNetwork); setTarget(""); setPort(0); setName(""); setManual(false); setNameTouched(false); setPortTouched(false); setInlineEnrolling(false); setEnrollConsent(false); setNpmSelection(""); setTlsName("");
+              {([
+                { kind: "network", label: "Netzwerkdienst", hint: "Gerät oder Dienst im Netzwerk", icon: Network },
+                { kind: "npm", label: "Dienst aus Nginx Proxy Manager", hint: "Vorhandenen Proxy Host auswählen", icon: Server },
+                { kind: "manual", label: "Ziel manuell eintragen", hint: "Individuelle Zieladresse angeben", icon: PencilLine },
+              ] as const).map(({ kind, label, hint, icon: Icon }) => <label key={kind} className={targetKind === kind ? "selected" : ""}>
+                <input type="radio" name="external-target-kind" checked={targetKind === kind} onChange={() => {
+                  setTargetKind(kind); setTarget(""); setPort(0); setName(""); setNameTouched(false);
+                  setInlineEnrolling(false); setEnrollConsent(false); setNpmSelection(""); setTlsName("");
+                  setAddress(""); setDevicePort(""); setDeviceName(""); setScheme("http"); setError("");
                 }} />
-                {isNetwork ? <Network size={18} /> : <Server size={18} />}
-                <span>{isNetwork ? "Netzwerkdienst" : "Docker-Container"}<small>{isNetwork ? "Gerät im Netzwerk" : "Auf diesem Host"}</small></span>
+                <Icon size={18} /><span>{label}<small>{hint}</small></span>
               </label>)}
             </div>
           </fieldset>
+          {targetKind === "npm" && <div className="external-inline-network">
+            {!npmEnabled ? <p className="external-inline-hint">NPM-Zielvorschläge sind auf dem Host deaktiviert.</p> :
+              <label className="external-npm-select">
+                <span className="external-field-label">Nginx Proxy Manager · Proxy Host</span>
+                <select required value={npmSelection} disabled={!npmTargets.length} onChange={e => selectNpmTarget(e.target.value)}>
+                  <option value="">{npmTargets.length ? "Proxy Host auswählen" : npmMessage || "Keine NPM-Ziele verfügbar"}</option>
+                  {npmTargets.map((t, i) => <option key={i} value={String(i)}>{t.domain} · {t.scheme}://{t.address}:{t.port}</option>)}
+                </select>
+                <small>Das interne Ziel wird beim Vorbereiten übernommen.</small>
+              </label>}
+          </div>}
+          {targetKind === "manual" && !target && <div className="external-inline-enrollment">
+            {enrollmentAvailable ? renderEnrollmentForm(true) : <p className="external-inline-hint">Die Host-Administration muss Netzwerkziele erlauben.</p>}
+          </div>}
           {network && <div className="external-inline-network">
-            {npmEnabled && !inlineEnrolling && <label className="external-npm-select">
-              <span className="external-field-label">Dienst aus Nginx Proxy Manager</span>
-              <select value={npmSelection} disabled={!npmTargets.length} onChange={e => selectNpmTarget(e.target.value)}>
-                <option value="">{npmTargets.length ? "Proxy-Host auswählen" : npmMessage || "Keine NPM-Ziele verfügbar"}</option>
-                {npmTargets.map((t, i) => <option key={i} value={String(i)}>{t.domain} · {t.scheme}://{t.address}:{t.port}</option>)}
-              </select>
-              <small>Das interne Ziel wird beim Vorbereiten übernommen.</small>
-            </label>}
             <div className="external-inline-heading">
               {inlineEnrolling && <strong>Netzwerkdienst einrichten</strong>}
               {enrollmentAvailable && <button type="button" className="secondary-button" aria-expanded={inlineEnrolling} onClick={() => {
                 setInlineEnrolling(!inlineEnrolling); setEnrolling(false); setEnrollConsent(false); setError(""); setNpmSelection("");
                 setTarget(""); setPort(0); setName(""); setTlsName("");
-              }}>{inlineEnrolling ? <X size={15} /> : <Plus size={15} />}{inlineEnrolling ? "Abbrechen" : npmEnabled ? "Ziel manuell eintragen" : data.network_targets?.length ? "Neues Ziel einrichten" : "Netzwerkdienst einrichten"}</button>}
+              }}>{inlineEnrolling ? <X size={15} /> : <Plus size={15} />}{inlineEnrolling ? "Abbrechen" : data.network_targets?.length ? "Neuen Netzwerkdienst einrichten" : "Netzwerkdienst einrichten"}</button>}
             </div>
-            {!npmEnabled && !data.network_targets?.length && !inlineEnrolling && <p className="external-inline-hint">
+            {!data.network_targets?.length && !inlineEnrolling && <p className="external-inline-hint">
               {enrollmentAvailable ? "Noch kein Netzwerkdienst eingerichtet." : "Die Host-Administration muss zuerst erlaubte Netzwerkziele konfigurieren."}
             </p>}
             {inlineEnrolling && enrollmentAvailable && <div className="external-inline-enrollment">
               {renderEnrollmentForm(true)}
             </div>}
           </div>}
-          {!(network && inlineEnrolling) && (!network || !!data.network_targets?.length || !!npmChoice) && <form className={`external-create-form ${manual && !network ? "manual-target" : ""}`} onSubmit={e => {
+          {!(network && inlineEnrolling) && ((network && !!data.network_targets?.length) || (targetKind === "npm" && !!npmChoice) || (targetKind === "manual" && !!target)) && <form className="external-create-form" onSubmit={e => {
             e.preventDefault();
-            if (network && npmChoice) { void prepareNpmTarget(); return; }
-            void act({ action: "create", ...(network ? { network_target: target } : { container: target }), port, name }, "Gerät vorbereitet. Bitte bei Tailscale anmelden.");
+            if (targetKind === "npm") { void prepareNpmTarget(); return; }
+            void act({ action: "create", network_target: target, port, name }, "Gerät vorbereitet. Bitte bei Tailscale anmelden.");
           }}>
           <div className="external-add-fields">
-            {network && npmChoice ? <>
+            {targetKind === "npm" && npmChoice ? <>
               {npmChoice.scheme === "https" && <label>DNS-Name im internen Zertifikat (optional)
                 <input value={tlsName} onChange={e => setTlsName(e.target.value)} />
               </label>}
@@ -376,7 +366,7 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
               <label><span className="external-field-label">Netzwerkziel <span className="external-required">Pflicht</span></span>
                 <select id="external-network-target" required value={target} onChange={e => {
                   const t = data.network_targets?.find(x => x.name === e.target.value);
-                  setNpmSelection(""); setTarget(e.target.value); setPort(t?.ports[0] ?? 0); setName(suggestedTailscaleName(e.target.value, preferences.name_prefix));
+                  setTarget(e.target.value); setPort(t?.ports[0] ?? 0); setName(suggestedTailscaleName(e.target.value, preferences.name_prefix));
                 }}><option value="">Ziel auswählen</option>
                   {data.network_targets?.map(t => <option key={t.name} value={t.name}>{t.name} · {t.address}</option>)}
                 </select>
@@ -387,40 +377,11 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
                   {data.network_targets?.find(t => t.name === target)?.ports.map(p => <option key={p} value={p}>{p}</option>)}
                 </select>
               </label>}
-            </> : !manual ? <>
-              <label><span className="external-field-label">Docker-Dienst <span className="external-required">Pflicht</span></span>
-                <select required value={target} onChange={e => selectTarget(e.target.value)}>
-                  <option value="">Dienst auswählen</option>
-                  {dockerTargets.map(t => <option key={t.container} value={t.container}>{t.container}</option>)}
-                </select>
-              </label>
-              <label><span className="external-field-label">Interner HTTP-Port <span className="external-required">Pflicht</span></span>
-                <select required value={port} onChange={e => setPort(Number(e.target.value))}>
-                  <option value={0} disabled>Port auswählen</option>
-                  {dockerTargets.find(t => t.container === target)?.ports.map(p => <option key={p} value={p}>{p}</option>)}
-                </select>
-              </label>
-            </> : null}
+            </> : targetKind === "manual" && <p className="external-inline-hint">{scheme.toUpperCase()} · {address}:{port}
+              {" "}<button type="button" className="secondary-button" onClick={() => { setTarget(""); setPort(0); setEnrollConsent(false); }}>Ziel ändern</button>
+            </p>}
           </div>
-          {!network && !manual && !dockerTargets.length && <p className="external-add-hint">Keine Docker-Dienste zur Auswahl. Prüfe die Host-Freigaben oder gib das Ziel in den erweiterten Einstellungen manuell ein.</p>}
-          {!network && <details className="external-add-advanced" open={manual || undefined}>
-            <summary><SlidersHorizontal size={16} /> Erweiterte Einstellungen <ChevronDown size={15} /></summary>
-            <div>
-              <label className="external-add-check"><input type="checkbox" checked={manual} onChange={e => {
-                setManual(e.target.checked); setTarget(""); setPort(0); setName(""); setPortTouched(false);
-              }} /> Container und Port manuell eingeben</label>
-              {manual && <div className="external-add-fields">
-                <label><span className="external-field-label">Containername <span className="external-required">Pflicht</span></span>
-                  <input required value={target} onChange={e => setTarget(e.target.value)} placeholder="Containername" />
-                </label>
-                <label><span className="external-field-label">Interner HTTP-Port <span className="external-required">Pflicht</span></span>
-                  <input required type="number" min={1} max={65535} value={port || ""} onBlur={() => setPortTouched(true)} onChange={e => setPort(Number(e.target.value))} placeholder="z. B. 8080" aria-invalid={portTouched && (!port || port < 1 || port > 65535)} />
-                  {portTouched && (!port || port < 1 || port > 65535) && <small className="external-add-error">Bitte einen Port zwischen 1 und 65535 eingeben.</small>}
-                </label>
-              </div>}
-            </div>
-          </details>}
-          {(!network || !!target || !!npmChoice) && <div className="external-add-name">
+          {(!!target || !!npmChoice) && <div className="external-add-name">
             <label><span><Tag size={15} /> Name der Freigabe <span className="external-required">Pflicht</span></span>
               <input required pattern="[a-z][a-z0-9-]{0,61}[a-z0-9]" maxLength={63} value={name}
                 onBlur={() => setNameTouched(true)} onChange={e => setName(e.target.value)}
@@ -432,7 +393,7 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
             </small>
           </div>}
           {!data.image_ready && <p className="external-add-error" role="status">Bitte zuerst das Tailscale-Image in der Übersicht herunterladen.</p>}
-          {(!network || !!target || !!npmChoice) && <div className="external-add-footer">
+          {(!!target || !!npmChoice) && <div className="external-add-footer">
             <button className="primary-button" disabled={busy || (!target && !npmChoice) || !port || !data.image_ready || (network && inlineEnrolling)}>{npmChoice && !target ? "Ziel übernehmen und Dienst vorbereiten" : "Dienst vorbereiten"} <ArrowRight size={16} /></button>
           </div>}
         </form>}

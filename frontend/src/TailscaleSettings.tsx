@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Link2, RefreshCw, Settings, X } from "lucide-react";
-import { apiFetch } from "./api";
+import { tailscaleAction } from "./tailscaleApi";
 import type { EnrollmentRule } from "./networkEnrollment";
 import { TailscaleOAuth } from "./TailscaleOAuth";
 
@@ -17,15 +17,6 @@ export function suggestedTailscaleName(value: string, prefix: string) {
   const clean = value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
   if (!clean) return "";
   return ((prefix && !clean.startsWith(prefix) ? prefix : "") + clean).slice(0, 63).replace(/-+$/g, "");
-}
-
-async function request(action: string, fields: Record<string, unknown> = {}) {
-  const response = await apiFetch("/api/tailscale/action", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...fields }),
-  });
-  const result = await response.json();
-  if (!response.ok || result.error) throw new Error(result.error || result.detail || "Anfrage fehlgeschlagen.");
-  return result;
 }
 
 export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: {
@@ -46,7 +37,7 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
   useEffect(() => {
     dialog.current?.showModal();
     let active = true;
-    void request("settings").then(result => {
+    void tailscaleAction<SettingsView>("settings").then(result => {
       if (active) { setView(result as SettingsView); setDraft(result.preferences); }
     }).catch(e => { if (active) setError(e instanceof Error ? e.message : "Einstellungen nicht erreichbar."); });
     return () => { active = false; };
@@ -54,24 +45,24 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
   async function save() {
     setBusy(true); setError("");
     try {
-      await request("save_preferences", { ...draft, confirmed: true, public_confirmed: publicConsent });
+      await tailscaleAction("save_preferences", { ...draft, confirmed: true, public_confirmed: publicConsent });
       saved(draft); close();
     } catch (e) { setError(e instanceof Error ? e.message : "Speichern fehlgeschlagen."); }
     finally { setBusy(false); }
   }
   async function diagnose() {
     setBusy(true); setError("");
-    try { setChecks((await request("diagnostics")).checks); }
+    try { setChecks((await tailscaleAction<{ checks: Check[] }>("diagnostics")).checks); }
     catch (e) { setError(e instanceof Error ? e.message : "Diagnose fehlgeschlagen."); }
     finally { setBusy(false); }
   }
   async function refreshView() {
-    const result = await request("settings");
+    const result = await tailscaleAction<SettingsView>("settings");
     setView(result as SettingsView);
   }
   async function oauthAction(action: string, fields: Record<string, unknown> = {}) {
     setBusy(true); setError("");
-    try { await request(action, fields); await refreshView(); }
+    try { await tailscaleAction(action, fields); await refreshView(); }
     finally { setBusy(false); }
   }
   async function changeNode(action: string, id: string) {

@@ -28,6 +28,7 @@ if [[ "${1:-}" == "--setup" ]]; then
   python3 "$INSTALL_DIR/bin/configure.py" --runtime-setup
   python3 "$INSTALL_DIR/bin/setup-runtime.py" --configure
   python3 "$INSTALL_DIR/bin/setup-dashboard-proxy.py" --configure
+  python3 "$INSTALL_DIR/bin/configure-tailscale-oauth-management.py" --offer
   exec "$INSTALL_DIR/bin/complete-setup.sh"
 fi
 

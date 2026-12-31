@@ -108,7 +108,7 @@ Beim Deaktivieren werden verwaltete Freigaben zurückgesetzt und die zugehörige
 
 ### OAuth-Geräteverwaltung einrichten
 
-Die Anmeldung erfolgt für jeden Tailscale-Knoten einzeln. Für das automatische Entfernen von Geräten kann die Host-Administration zusätzlich die OAuth-Verwaltung im Dashboard erlauben. Dazu in der bestehenden, root-eigenen Datei `/etc/cert-manager/tailscale-targets.json` den Eintrag `"dashboard_oauth_management": true` ergänzen. Ohne diese Freigabe bleibt die Verwaltung auf dem Host. Zugangsdaten können nur über ein per HTTPS geöffnetes Dashboard eingegeben werden.
+Die Anmeldung erfolgt für jeden Tailscale-Knoten einzeln. Für das automatische Entfernen von Geräten kann die Host-Administration die OAuth-Verwaltung im Dashboard erlauben. Der Installationsassistent bietet diese Freigabe bei der Einrichtung an. Sie ist freiwillig und standardmäßig deaktiviert. Bei bestehenden Installationen kann die Host-Administration sie einmalig mit `sudo python3 /opt/cert-manager/bin/configure-tailscale-oauth-management.py` erlauben oder entziehen. Updates übernehmen die bestehende Freigabe. Ohne sie bleibt die Verwaltung auf dem Host. Zugangsdaten können nur über ein per HTTPS geöffnetes Dashboard eingegeben werden.
 
 Unter „Tailscale-Einstellungen“ → „OAuth einrichten“ führt der Dialog zur Tailscale-Verwaltung. Erstelle dort einen OAuth-Client mit `devices:core` (Schreiben) und möglichst eingeschränkten Tags für die verwalteten Knoten. Der Manager prüft den Gerätezugriff vor dem Speichern. Die Berechtigung für das Löschen eines bestimmten Geräts lässt sich ohne Löschung nicht vollständig prüfen.
 
