@@ -22,12 +22,14 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tailscale_policy import npm_suggestions_enabled, private_networks_enabled, relay_image
+import tailscale_release
+import tailscale_updates
 
 BASE = Path("/var/lib/cert-manager/tailscale")
 POLICY = Path("/etc/cert-manager/tailscale-targets.json")
 RELAY = Path("/opt/cert-manager/bin/tailscale-relay.py")
 OAUTH = Path("/etc/cert-manager/tailscale-oauth.json")
-IMAGE = "tailscale/tailscale:v1.94.2"
+IMAGE = tailscale_release.IMAGE
 LABEL = "org.hncm.tailscale"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 ID = re.compile(r"[0-9a-f]{32}$")
@@ -586,6 +588,8 @@ def reconcile():
             return
         p = effective_policy(policy(), state)
         for r in state["services"].values():
+            if tailscale_updates.pending(globals(), r["id"]):
+                continue
             if r.get("mode") not in ("serve", "funnel"):
                 continue
             try:
@@ -667,11 +671,20 @@ def provision(r, obj, image):
     if not network:
         docker("network", "create", "--internal", "--label", label, net)
         docker("network", "connect", "--alias", "hnc-target", net, obj["Id"])
+    start_containers(r, image, IMAGE)
+
+
+def start_containers(r, image, node_image):
+    id_ = r["id"]
+    node, relay, net = names(id_)
+    folder = BASE / id_
+    label = LABEL + "=" + id_
+    network = r.get("kind") == "network"
     docker("run", "-d", "--pull=never", "--name", node, "--label", label,
            "--restart", "unless-stopped", "--log-driver", "none", "--cap-drop", "ALL",
            "-e", "TS_USERSPACE=true", "-e", "TS_AUTH_ONCE=true",
            "-e", "TS_HOSTNAME=" + r["name"], "-e", "TS_STATE_DIR=/var/lib/tailscale",
-           "--mount", "type=bind,src=" + str(folder) + ",dst=/var/lib/tailscale", IMAGE)
+           "--mount", "type=bind,src=" + str(folder) + ",dst=/var/lib/tailscale", node_image)
     if not network:
         docker("network", "connect", net, node)
     if network:
@@ -716,6 +729,15 @@ def handle(req, snapshot=None):
             return {"targets": allowed}
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
             raise Refused("NPM-Ziele konnten nicht gelesen werden. Host-Konfiguration und NPM-Zugang prüfen.") from None
+    if action in ("version_info", "version_check"):
+        return tailscale_updates.version_info(globals(), state, check=action == "version_check")
+    if action in ("update_node", "recover_node"):
+        if not state["enabled"] or req.get("confirmed") is not True:
+            raise Refused("Aktive Integration und Bestätigung erforderlich.")
+        id_ = req.get("id")
+        if not isinstance(id_, str) or not ID.fullmatch(id_) or id_ not in services:
+            raise Refused("Unbekannte Freigabe.")
+        return tailscale_updates.update(globals(), services[id_], p) if action == "update_node" else tailscale_updates.recover(globals(), services[id_])
     if action == "settings":
         return settings_view(p, state)
     if action == "diagnostics":
@@ -769,6 +791,8 @@ def handle(req, snapshot=None):
         save(statepath, state)
         return {"ok": True}
     if action == "disable":
+        if any(tailscale_updates.pending(globals(), r["id"]) for r in services.values()):
+            raise Refused("Bitte zuerst ein unterbrochenes Knoten-Update wiederherstellen.")
         for r in services.values():
             node, relay, _ = names(r["id"])
             if r["mode"] not in ("off",):
@@ -892,6 +916,8 @@ def handle(req, snapshot=None):
     if not isinstance(id_, str) or not ID.fullmatch(id_) or id_ not in services:
         raise Refused("Unbekannte Freigabe.")
     r = services[id_]
+    if tailscale_updates.pending(globals(), id_):
+        raise Refused("Bitte zuerst das unterbrochene Knoten-Update wiederherstellen.")
     if action == "disconnect":
         if req.get("confirmed") is not True:
             raise Refused("Bestätigung erforderlich.")
@@ -1025,17 +1051,17 @@ def main():
         if BASE.is_symlink() or BASE.stat().st_uid != 0 or BASE.stat().st_mode & 0o077:
             raise Refused("Unsicherer Zustandsordner.")
         with open(BASE / "lock", "a") as lock:
-            if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics", "npm_targets"):
+            if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics", "npm_targets", "version_info", "version_check"):
                 fcntl.flock(lock, fcntl.LOCK_SH)
                 snapshot = secure_json(BASE / "state.json", {"enabled": False, "services": {}})
             else:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 result = handle(req)
-        if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics", "npm_targets"):
+        if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics", "npm_targets", "version_info", "version_check"):
             result = handle(req, snapshot)
         if req.get("action") not in ("status", "summary", "settings", "diagnostics"):
             logging.warning("Tailscale action=%s result=ok", req.get("action") if req.get("action") in
-                            ("enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target", "save_preferences") else "unknown")
+                            ("enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target", "save_preferences", "version_info", "version_check", "update_node", "recover_node") else "unknown")
     except Refused as e:
         result = {"error": str(e)}
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
@@ -1043,7 +1069,7 @@ def main():
     if "error" in result:
         action = req.get("action") if isinstance(locals().get("req"), dict) else "invalid"
         logging.warning("Tailscale action=%s result=failed", action if action in
-                            ("status", "summary", "settings", "diagnostics", "save_preferences", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
+                            ("status", "summary", "settings", "diagnostics", "save_preferences", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target", "version_info", "version_check", "update_node", "recover_node") else "unknown")
     sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
