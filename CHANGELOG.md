@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.8.5 – Stabil
+
+- NPM-Ziele direkt beim Vorbereiten einer HTTPS-Freigabe auswählen.
+- Private Netzwerkziele und NPM-Vorschläge standardmäßig anbieten. Bestehende explizite Host-Regeln bleiben erhalten.
+- Relay-Image bei fehlender Vorgabe automatisch aus dem Manager ermitteln.
+
+Siehe [Release Notes](docs/release-notes-v0.8.5.md).
+
 ## v0.8.4 – Stabil
 
 - NPM-Proxy-Hosts als Ziel für externe HTTPS-Freigaben auswählen und Adresse, Port sowie Protokoll übernehmen.
