@@ -9,6 +9,15 @@ import tempfile
 
 POLICY = Path("/etc/cert-manager/tailscale-targets.json")
 
+def private_networks_enabled(policy):
+    # Keep explicitly configured legacy restrictions in force.
+    return policy.get("dashboard_private_network_targets", not bool(policy.get("network_enrollment"))) is True
+
+
+def npm_suggestions_enabled(policy):
+    return policy.get("npm_proxy_suggestions", True) is True
+
+
 def read_policy(path):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)

@@ -51,7 +51,7 @@ class DiscoveryTests(unittest.TestCase):
     def test_revoked_scope_removes_effective_target(self):
         state = {"enrolled_targets": [ts.validate_enrollment(self.policy, self.target)]}
         self.assertEqual(len(ts.effective_policy(self.policy, state)["network_targets"]), 1)
-        self.assertEqual(ts.effective_policy({"targets": []}, state)["network_targets"], [])
+        self.assertEqual(ts.effective_policy({"targets": [], "dashboard_private_network_targets": False}, state)["network_targets"], [])
 
     def test_enroll_and_remove_require_confirmation_and_no_active_service(self):
         state = {"enabled": True, "services": {}}

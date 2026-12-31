@@ -58,7 +58,7 @@ class NpmProxyTargetsTests(unittest.TestCase):
     def test_controller_requires_opt_in_and_filters_by_host_rules(self):
         state = {"enabled": True, "services": {}}
         row = {"domain": "nas.home.arpa", "address": "192.168.1.42", "port": 8080, "scheme": "http"}
-        policy = {"targets": [], "npm_proxy_suggestions": True}
+        policy = {"targets": [], "dashboard_private_network_targets": False}
         with patch.object(control, "policy", return_value=policy), patch("npm_proxy_targets.load", return_value=[row]) as read:
             self.assertEqual(control.handle({"action": "npm_targets"}, state)["targets"], [])
             policy["dashboard_private_network_targets"] = True

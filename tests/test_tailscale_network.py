@@ -56,13 +56,26 @@ class NetworkPolicyTests(unittest.TestCase):
         with self.assertRaises(control.Refused):
             control.network_target(self.policy, "raspberry-pi", 8080)
 
-    def test_dashboard_private_networks_requires_host_opt_in(self):
+    def test_dashboard_private_networks_default_and_explicit_restriction(self):
         target = {"name": "netpuls", "address": "192.168.25.111", "ports": [9301], "scheme": "http"}
         with self.assertRaises(control.Refused):
-            control.validate_enrollment(self.policy, target)
+            control.validate_enrollment({**self.policy, "dashboard_private_network_targets": False}, target)
+        self.assertEqual(control.validate_enrollment(self.policy, target)["ports"], [9301])
+        with self.assertRaises(control.Refused):
+            control.validate_enrollment({**self.policy, "network_enrollment": [
+                {"cidr": "10.0.0.0/8", "ports": [80], "schemes": ["http"]}]}, target)
         policy = {**self.policy, "dashboard_private_network_targets": True}
         self.assertEqual(control.validate_enrollment(policy, target)["ports"], [9301])
         self.assertTrue(control.settings_view(policy, {})["dashboard_private_network_targets"])
+
+    def test_relay_image_is_resolved_only_when_not_configured(self):
+        image = "sha256:" + "a" * 64
+        with patch.object(control, "relay_image", return_value=image) as resolve:
+            self.assertEqual(control.resolve_relay_image({}), image)
+            self.assertEqual(control.resolve_relay_image({"relay_image": image}), image)
+            with self.assertRaises(control.Refused):
+                control.resolve_relay_image({"relay_image": "untrusted"})
+            resolve.assert_called_once()
 
     def test_private_mode_still_rejects_unsafe_targets(self):
         policy = {**self.policy, "dashboard_private_network_targets": True}

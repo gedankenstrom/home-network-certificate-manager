@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from tailscale_policy import IMAGE_ID, POLICY, read_policy, relay_image, write_policy
+from tailscale_policy import IMAGE_ID, POLICY, npm_suggestions_enabled, private_networks_enabled, read_policy, relay_image, write_policy
 
 
 def main():
@@ -21,8 +21,8 @@ def main():
     try:
         data = read_policy(POLICY)
         if args.status:
-            print("Netzwerkziele:", "Private IPv4 frei" if data.get("dashboard_private_network_targets") is True else "Eingeschränkt")
-            print("NPM-Zielvorschläge:", "Erlaubt" if data.get("npm_proxy_suggestions") is True else "Deaktiviert")
+            print("Netzwerkziele:", "Private IPv4 frei" if private_networks_enabled(data) else "Eingeschränkt")
+            print("NPM-Zielvorschläge:", "Erlaubt" if npm_suggestions_enabled(data) else "Deaktiviert")
             return
         if args.enable_npm_suggestions or args.disable_npm_suggestions:
             data["npm_proxy_suggestions"] = args.enable_npm_suggestions
@@ -30,7 +30,7 @@ def main():
             print("NPM-Zielvorschläge:", "Erlaubt" if args.enable_npm_suggestions else "Deaktiviert")
             print("Es wurden keine HTTPS-Freigaben erstellt.")
             return
-        if args.restricted and data.get("dashboard_private_network_targets") is True and not args.confirm:
+        if args.restricted and private_networks_enabled(data) and not args.confirm:
             parser.exit(1, "Beim Einschränken können bestehende Freigaben deaktiviert werden. Mit --restricted --confirm bestätigen.\n")
         if args.allow_private and not IMAGE_ID.fullmatch(str(data.get("relay_image", ""))):
             data["relay_image"] = relay_image()

@@ -8,7 +8,7 @@ export type TailscalePreferences = { default_mode: "serve" | "funnel"; name_pref
 export const defaultTailscalePreferences: TailscalePreferences = { default_mode: "serve", name_prefix: "" };
 type SettingsView = {
   preferences: TailscalePreferences; oauth_configured: boolean; oauth_valid: boolean;
-  oauth_management_allowed: boolean; dashboard_private_network_targets?: boolean; docker_discovery: boolean; relay_configured: boolean; target_count: number; network_enrollment: EnrollmentRule[];
+  oauth_management_allowed: boolean; dashboard_private_network_targets?: boolean; docker_discovery: boolean; relay_configured: boolean; relay_automatic?: boolean; target_count: number; network_enrollment: EnrollmentRule[];
 };
 type Check = { name: string; status: "ok" | "warning" | "error"; detail: string };
 export type TailscaleNode = { id: string; name: string; status: string; mode: string; auth_url: string; tailnet?: string };
@@ -134,7 +134,7 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
           <p>Die Host-Administration verwaltet diese Sicherheitsregeln. Änderungen erfolgen auf dem Host.</p>
           <div className="ts-settings-line"><span>Docker-Erkennung</span><strong>{view.docker_discovery ? "Erlaubt" : "Deaktiviert"}</strong></div>
           <div className="ts-settings-line"><span>Hinterlegte Ziele</span><strong>{view.target_count}</strong></div>
-          <div className="ts-settings-line"><span>Relay-Image-ID</span><strong>{view.relay_configured ? "Hinterlegt" : "Fehlt"}</strong></div>
+          <div className="ts-settings-line"><span>Relay-Image-ID</span><strong>{view.relay_configured ? "Hinterlegt" : view.relay_automatic ? "Automatisch" : "Ungültig"}</strong></div>
           <div className="ts-settings-line"><span>Netzwerkziele im Dashboard</span><strong>{view.dashboard_private_network_targets ? "Private IPv4 frei" : "Eingeschränkt"}</strong></div>
           <p>{view.dashboard_private_network_targets ? "Private IPv4-Ziele können mit beliebigem HTTP(S)-Port eingetragen werden. Die Host-Freigabe erlaubt Zugriff auf interne Dienste." : "Erlaubte Netzwerkbereiche und Ports"}</p>
           {!view.dashboard_private_network_targets && (view.network_enrollment.length ? <ul>{view.network_enrollment.map((rule, i) =>

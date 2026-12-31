@@ -61,24 +61,24 @@ Für Netzwerkgeräte kann die Administration zusätzlich begrenzte Aufnahmeberei
 
 Diese Einträge werden der bestehenden JSON-Konfiguration hinzugefügt. Danach kann ein Administrator passende Geräte im Dashboard eintragen und entfernen. Alternativ ist die freie Eingabe privater Ziele möglich. Die Aufnahme startet keine Freigabe. Es werden keine Netzwerkadressen oder Ports gescannt. Verwende möglichst einzelne Adressen und Ports. Insbesondere Verwaltungsoberflächen, Datenbanken und CA-Dienste dürfen nicht als Netzwerkziel freigegeben werden. Eingetragene Geräte werden mit der Tailscale-Zustandssicherung gesichert. Änderungen an den Host-Regeln gelten auch für bereits eingetragene Ziele bei weiteren Verwaltungsaktionen.
 
-Alternativ kann die Host-Administration die freie Eingabe privater IPv4-Ziele im Dashboard erlauben
+Die freie Eingabe privater IPv4-Ziele und lesende NPM-Zielvorschläge stehen standardmäßig im Dashboard bereit. Vorhandene explizite Einschränkungen bleiben erhalten. Bei bestehenden `network_enrollment`-Regeln gelten diese weiter, solange die Host-Administration die freie Eingabe nicht ausdrücklich erlaubt.
 
 ```bash
 sudo python3 /opt/cert-manager/bin/configure-tailscale-network.py --allow-private
 sudo python3 /opt/cert-manager/bin/configure-tailscale-network.py --status
 ```
 
-Dann können Dashboard-Administratoren Adressen aus 10.0.0.0/8, 172.16.0.0/12 und 192.168.0.0/16 mit beliebigen HTTP(S)-Ports eintragen. Das umfasst auch interne Verwaltungsoberflächen. Prüfe jedes Ziel vor der Freigabe. Funnel erfordert weiterhin eine gesonderte Bestätigung. Es werden keine Dienste automatisch veröffentlicht.
+Im freien Modus können Dashboard-Administratoren Adressen aus 10.0.0.0/8, 172.16.0.0/12 und 192.168.0.0/16 mit beliebigen HTTP(S)-Ports eintragen. Das umfasst auch interne Verwaltungsoberflächen. Prüfe jedes Ziel vor der Freigabe. Funnel erfordert weiterhin eine gesonderte Bestätigung. Es werden keine Dienste automatisch veröffentlicht. `--allow-private` ist nur bei einer bisher eingeschränkten Installation nötig, falls die Administration die Einschränkung aufheben möchte.
 
 Beim Eintragen kann ein Name aus der vorhandenen Zertifikatsliste übernommen werden. IP-Adresse und Port müssen geprüft und angegeben werden, da sie nicht im Zertifikat stehen.
 
-Mit vorhandener NPM-Host-Konfiguration kann die Administration stattdessen lesende Zielvorschläge aktivieren
+NPM-Zielvorschläge benötigen eine funktionierende NPM-Host-Konfiguration. Der lesende Zugriff wird bei Bedarf geprüft. Bei zuvor deaktivierten Vorschlägen kann die Administration sie wieder aktivieren
 
 ```bash
 sudo python3 /opt/cert-manager/bin/configure-tailscale-network.py --enable-npm-suggestions
 ```
 
-Die Auswahl übernimmt interne IPv4-Adresse, Port und Protokoll aus aktivierten NPM-Proxy-Hosts. Host-Regeln gelten weiterhin. DNS-Ziele und lokale Loopback-Adressen werden nicht vorgeschlagen. Die NPM-Zugangsdaten bleiben auf dem Host. Es wird keine Freigabe erstellt. Mit `--disable-npm-suggestions` lässt sich die Abfrage abschalten.
+Die Auswahl übernimmt interne IPv4-Adresse, Port und Protokoll aus aktivierten NPM-Proxy-Hosts. Host-Regeln gelten weiterhin. DNS-Ziele und lokale Loopback-Adressen werden nicht vorgeschlagen. Die NPM-Zugangsdaten bleiben auf dem Host. Es wird keine Freigabe erstellt. Mit `--disable-npm-suggestions` lässt sich die Abfrage abschalten. Die Relay-Image-ID wird bei fehlender Vorgabe aus dem laufenden Manager-Backend ermittelt.
 
 Mit `--restricted --confirm` gelten wieder die hinterlegten Aufnahmebereiche. Dabei können Freigaben deaktiviert werden, deren Ziele nur im freien Modus erlaubt waren. Prüfe und sichere die benötigten Regeln vorher.
 

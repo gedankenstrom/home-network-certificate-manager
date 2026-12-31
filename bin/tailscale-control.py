@@ -20,6 +20,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tailscale_policy import npm_suggestions_enabled, private_networks_enabled, relay_image
+
 BASE = Path("/var/lib/cert-manager/tailscale")
 POLICY = Path("/etc/cert-manager/tailscale-targets.json")
 RELAY = Path("/opt/cert-manager/bin/tailscale-relay.py")
@@ -97,6 +100,18 @@ def policy():
     return p
 
 
+def resolve_relay_image(p):
+    image = p.get("relay_image", "")
+    if not image:
+        try:
+            image = relay_image()
+        except ValueError:
+            raise Refused("Relay-Image konnte nicht automatisch ermittelt werden.") from None
+    if not isinstance(image, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise Refused("Ungültige Relay-Image-ID.")
+    return image
+
+
 def enrollment_rules(p):
     rules = []
     for rule in p.get("network_enrollment", []) if isinstance(p.get("network_enrollment", []), list) else []:
@@ -124,7 +139,7 @@ def validate_enrollment(p, target):
     spec = network_target({"network_targets": [target]}, target["name"], ports[0])
     address = ipaddress.IPv4Address(spec["address"])
     # network_target has already restricted addresses to RFC 1918 IPv4 and HTTP(S).
-    if p.get("dashboard_private_network_targets") is not True and not any(address in ipaddress.IPv4Network(rule["cidr"]) and spec["port"] in rule["ports"]
+    if not private_networks_enabled(p) and not any(address in ipaddress.IPv4Network(rule["cidr"]) and spec["port"] in rule["ports"]
                and spec["scheme"] in rule["schemes"] for rule in enrollment_rules(p)):
         raise Refused("Adresse, Port oder Protokoll liegen außerhalb der Host-Freigabe.")
     return {"name": target["name"], "address": spec["address"], "ports": [spec["port"]],
@@ -163,9 +178,10 @@ def settings_view(p, state):
         oauth, oauth_valid = False, False
     return {"preferences": preferences(state), "oauth_configured": oauth, "oauth_valid": oauth_valid,
             "oauth_management_allowed": p.get("dashboard_oauth_management") is True,
-            "dashboard_private_network_targets": p.get("dashboard_private_network_targets") is True,
+            "dashboard_private_network_targets": private_networks_enabled(p),
             "docker_discovery": p.get("docker_discovery") is True,
             "relay_configured": bool(re.fullmatch(r"sha256:[0-9a-f]{64}", str(p.get("relay_image", "")))),
+            "relay_automatic": not bool(p.get("relay_image")),
             "network_enrollment": enrollment_rules(p),
             "target_count": len(p.get("targets", [])) + len(p.get("network_targets", []))}
 
@@ -252,8 +268,9 @@ def diagnostics(state, p):
     view = settings_view(p, state)
     add("OAuth zur Geräteverwaltung", "ok" if view["oauth_configured"] else "warning",
         "Zugang hinterlegt." if view["oauth_configured"] else "Optionaler Zugang fehlt oder ist ungültig.")
-    add("Relay-Konfiguration", "ok" if view["relay_configured"] else "warning",
-        "Image-ID hinterlegt." if view["relay_configured"] else "Host-Administration muss das Relay konfigurieren.")
+    add("Relay-Konfiguration", "ok" if view["relay_configured"] or view["relay_automatic"] else "warning",
+        "Image-ID hinterlegt." if view["relay_configured"] else "Image-ID wird bei Bedarf automatisch ermittelt."
+        if view["relay_automatic"] else "Relay-Image-ID ist ungültig.")
     if state.get("enabled") and docker_ready:
         for r in state["services"].values():
             record = public_record(r)
@@ -665,7 +682,7 @@ def handle(req, snapshot=None):
     p = effective_policy(policy(), state)
     services = state["services"]
     if action == "npm_targets":
-        if not state["enabled"] or p.get("npm_proxy_suggestions") is not True:
+        if not state["enabled"] or not npm_suggestions_enabled(p):
             raise Refused("NPM-Zielvorschläge sind auf dem Host nicht aktiviert.")
         try:
             from npm_proxy_targets import load
@@ -717,8 +734,8 @@ def handle(req, snapshot=None):
             remote_delete_configured = False
         return {"enabled": state["enabled"], "image_ready": bool(inspect("image", IMAGE, True)),
                 "preferences": preferences(state),
-                "dashboard_private_network_targets": p.get("dashboard_private_network_targets") is True,
-                "npm_proxy_suggestions": p.get("npm_proxy_suggestions") is True,
+                "dashboard_private_network_targets": private_networks_enabled(p),
+                "npm_proxy_suggestions": npm_suggestions_enabled(p),
                 "remote_delete_configured": remote_delete_configured,
                 "targets": p["targets"], "network_targets": networks,
                 "discovered_targets": discovered, "network_enrollment": enrollment_rules(p),
@@ -801,9 +818,9 @@ def handle(req, snapshot=None):
             obj = target_for(p, container, port)
             if any(r.get("container_id") == obj["Id"] and r["port"] == port for r in services.values()):
                 raise Refused("Dieser Dienst wird bereits verwaltet.")
-        image = p.get("relay_image", "")
-        if not isinstance(image, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not inspect("image", image, True):
-            raise Refused("Die geschützte Relay-Image-ID muss zuerst eingerichtet werden.")
+        image = resolve_relay_image(p)
+        if not inspect("image", image, True):
+            raise Refused("Relay-Image fehlt auf dem Host.")
         if not inspect("image", IMAGE, True):
             raise Refused("Tailscale-Image fehlt. Bitte zuerst herunterladen.")
         id_ = secrets.token_hex(16)
@@ -861,8 +878,8 @@ def handle(req, snapshot=None):
         node_exists = owned("container", node, id_)
         relay_exists = owned("container", relay, id_)
         if not node_exists and not relay_exists and not owned("network", names(id_)[2]):
-            image = p.get("relay_image", "")
-            if not isinstance(image, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image) or not inspect("image", image, True) or not inspect("image", IMAGE, True):
+            image = resolve_relay_image(p)
+            if not inspect("image", image, True) or not inspect("image", IMAGE, True):
                 raise Refused("Benötigte Images fehlen.")
             folder = BASE / id_
             if not folder.is_dir() or folder.is_symlink():
