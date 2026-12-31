@@ -4,7 +4,7 @@ import socket
 
 SOCKET = "/run/cert-manager-tailscale.sock"
 ACTIONS = {"status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target", "npm_targets",
-           "settings", "diagnostics", "save_preferences", "configure_oauth", "verify_oauth", "remove_oauth", "disconnect"}
+           "settings", "diagnostics", "save_preferences", "configure_oauth", "verify_oauth", "remove_oauth", "disconnect", "version_info", "version_check", "update_node", "recover_node"}
 
 
 def request(payload):

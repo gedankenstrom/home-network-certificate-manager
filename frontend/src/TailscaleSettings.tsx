@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Link2, RefreshCw, Settings, X } from "luci
 import { tailscaleAction } from "./tailscaleApi";
 import type { EnrollmentRule } from "./networkEnrollment";
 import { TailscaleOAuth } from "./TailscaleOAuth";
+import { TailscaleVersions } from "./TailscaleVersions";
 
 export type TailscalePreferences = { default_mode: "serve" | "funnel"; name_prefix: string };
 export const defaultTailscalePreferences: TailscalePreferences = { default_mode: "serve", name_prefix: "" };
@@ -118,6 +119,7 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
           </div>)}
           <button className="secondary-button ts-connect" disabled={busy} onClick={connect}><Link2 size={15} /> Mit Tailscale verbinden</button>
         </section>
+        <TailscaleVersions busy={busy} pending={setBusy} />
         <TailscaleOAuth configured={view.oauth_configured} valid={view.oauth_valid} allowed={view.oauth_management_allowed === true}
           busy={busy} run={oauthAction} refresh={refreshView} pending={setBusy} />
         <details>

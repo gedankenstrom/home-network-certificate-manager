@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.8.8 – Stabil
+
+- Tailscale-Container auf die geprüfte Version 1.106.6 mit festem Image-Digest umstellen.
+- Versionsprüfung und kontrollierte Einzelupdates mit geschütztem Rückweg in den Tailscale-Einstellungen ergänzen.
+- Bestehende Knotenidentitäten und Serve-/Funnel-Konfigurationen beim Update prüfen.
+
+Siehe [Release Notes](docs/release-notes-v0.8.8.md).
+
 ## v0.8.7 – Stabil
 
 - Die Dienstauswahl für externe HTTPS-Freigaben auf lokale Netzwerkdienste und Nginx Proxy Manager vereinfachen.

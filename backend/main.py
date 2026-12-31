@@ -50,7 +50,7 @@ CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
-APP_VERSION = "0.8.7"
+APP_VERSION = "0.8.8"
 
 app = FastAPI(
     title="Home Network Certificate Manager",
@@ -548,7 +548,7 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
 
 
 class TailscaleAction(BaseModel):
-    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target|npm_targets|settings|diagnostics|save_preferences|disconnect|verify_oauth|remove_oauth)$")
+    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target|npm_targets|settings|diagnostics|save_preferences|disconnect|verify_oauth|remove_oauth|version_info|version_check|update_node|recover_node)$")
     id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     name: str | None = Field(default=None, max_length=63)
     container: str | None = Field(default=None, max_length=128)
