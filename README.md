@@ -28,12 +28,12 @@ Der Installer kann die benötigten Dienste neu einrichten oder vorhandene anbind
 
 ## Installation
 
-Auf dem Debian-Host den gewünschten Release-Tag laden und den Installer starten. Der folgende Aufruf verwendet v0.8.7.
+Auf dem Debian-Host den gewünschten Release-Tag laden und den Installer starten. Der folgende Aufruf verwendet v0.8.8.
 
 ```bash
 sudo apt update
 sudo apt install -y git ca-certificates
-git clone --branch v0.8.7 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.8.8 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
