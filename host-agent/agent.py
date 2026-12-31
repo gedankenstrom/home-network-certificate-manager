@@ -175,13 +175,14 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
-        if parsed.path == "/tailscale/status" and not parsed.query:
+        if parsed.path in ("/tailscale/status", "/tailscale/summary") and not parsed.query:
             ok, message = self.authorized()
             if not ok:
                 send_json(self, 401, {"error": message})
                 return
             try:
-                send_json(self, 200, tailscale_socket.request({"action": "status"}))
+                action = "summary" if parsed.path == "/tailscale/summary" else "status"
+                send_json(self, 200, tailscale_socket.request({"action": action}))
             except (OSError, ValueError):
                 send_json(self, 503, {"error": "Optionale HTTPS-Verwaltung nicht erreichbar."})
             return

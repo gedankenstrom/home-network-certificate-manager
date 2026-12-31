@@ -357,6 +357,26 @@ def public_record(r):
             "url": "https://" + dns if dns and r["mode"] in ("serve", "funnel") else ""}
 
 
+def overview_summary(state):
+    """Read managed modes and node state without discovering targets or changing anything."""
+    services = list(state["services"].values())
+    enabled = state["enabled"] is True
+    active = issues = 0
+    if enabled:
+        for service in services:
+            record = public_record(service)
+            mode = service.get("mode")
+            running = mode in ("serve", "funnel") and record.get("status") == "Running" and bool(record.get("url"))
+            active += int(running)
+            if (mode in ("unknown", "blocked") or
+                (mode in ("serve", "funnel") and not running) or
+                record.get("status") in ("Unavailable", "Missing", "name_conflict")):
+                issues += 1
+    return {"enabled": enabled, "total": len(services), "active": active,
+            "inactive": len(services) - active, "serve": sum(s.get("mode") == "serve" for s in services),
+            "funnel": sum(s.get("mode") == "funnel" for s in services), "issues": issues}
+
+
 def cleanup(r):
     id_ = r["id"]
     node, relay, net = names(id_)
@@ -519,6 +539,8 @@ def handle(req):
     action = req.get("action")
     statepath = BASE / "state.json"
     state = secure_json(statepath, {"enabled": False, "services": {}})
+    if action == "summary":
+        return overview_summary(state)
     p = effective_policy(policy(), state)
     services = state["services"]
     if action == "status":
@@ -761,9 +783,15 @@ def main():
         if BASE.is_symlink() or BASE.stat().st_uid != 0 or BASE.stat().st_mode & 0o077:
             raise Refused("Unsicherer Zustandsordner.")
         with open(BASE / "lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            result = handle(req)
-        if req.get("action") != "status":
+            if isinstance(req, dict) and req.get("action") == "summary":
+                fcntl.flock(lock, fcntl.LOCK_SH)
+                snapshot = secure_json(BASE / "state.json", {"enabled": False, "services": {}})
+            else:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                result = handle(req)
+        if isinstance(req, dict) and req.get("action") == "summary":
+            result = overview_summary(snapshot)
+        if req.get("action") not in ("status", "summary"):
             logging.warning("Tailscale action=%s result=ok", req.get("action") if req.get("action") in
                             ("enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
     except Refused as e:
@@ -773,7 +801,7 @@ def main():
     if "error" in result:
         action = req.get("action") if isinstance(locals().get("req"), dict) else "invalid"
         logging.warning("Tailscale action=%s result=failed", action if action in
-                        ("status", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
+                            ("status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
     sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 

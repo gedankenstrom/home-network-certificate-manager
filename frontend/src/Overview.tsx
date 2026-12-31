@@ -1,15 +1,17 @@
-import { Activity, AlertTriangle, ArrowRight, Award, CheckCircle2, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, Award, CheckCircle2, Globe, RefreshCw, ShieldCheck } from "lucide-react";
 import type { CaResponse } from "./App";
 import { overviewHealth } from "./healthPresentation";
 import { ProtectedSetupNotice } from "./ProtectedSetupNotice";
+import type { ExternalSummary } from "./externalSummary";
 
-type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings";
+type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings" | "external";
 type Counts = { total: number; valid: number; warning: number; critical: number; expired: number; errors: number };
 type Infrastructure = { status: string };
-export function Overview({ certificates, ca, caError, infrastructure, error, loading, updated, navigate, refresh }: {
+export function Overview({ certificates, ca, caError, infrastructure, error, loading, updated, navigate, refresh, external, externalError }: {
   certificates: Counts | null; ca: CaResponse | null; caError: string | null;
   infrastructure: Infrastructure | null; error: string | null; loading: boolean; updated: Date | null;
   navigate: (page: Page) => void; refresh: () => void;
+  external: ExternalSummary | null; externalError: boolean;
 }) {
   const { attention, caIssue, unknown, problem } = overviewHealth(certificates, ca, infrastructure, !!error || !!caError);
   return <div className="overview-view">
@@ -47,6 +49,21 @@ export function Overview({ certificates, ca, caError, infrastructure, error, loa
           <strong>Automatische Erneuerung</strong><b>{ca ? ca.acme.reachable ? "Erreichbar" : "Prüfen" : "—"}</b>
           <small>Erneuert fällige Dienstzertifikate und stellt sie bereit.</small>
           <span className="card-link">Erneuerung ansehen <ArrowRight size={15} /></span></button>
+        <button className="overview-card external-overview-card" onClick={() => navigate("external")}>
+          <span className="trust-icon"><Globe /></span>
+          <strong>Externes HTTPS</strong>
+          <b>{external ? `${external.total} ${external.total === 1 ? "Freigabe" : "Freigaben"}` : externalError ? "Nicht verfügbar" : "Wird geladen"}</b>
+          {external && <>
+            <span className={`external-overview-status ${!external.enabled ? "muted" : external.issues ? "warning" : "ok"}`}>
+              Tailscale · {!external.enabled ? "Deaktiviert" : external.issues ? "Prüfen" : "Aktiviert"}
+            </span>
+            <small title="Aktiv bedeutet, dass der Tailscale-Knoten für die Freigabe läuft.">{external.active} aktiv · {external.inactive} inaktiv</small>
+            <small title="Konfigurierte Freigabearten">{external.serve} privat (Serve) · {external.funnel} öffentlich (Funnel)</small>
+            {external.enabled && external.issues > 0 && <small className="warning">{external.issues} Freigabe(n) prüfen</small>}
+          </>}
+          {externalError && <small>Status konnte nicht geladen werden.</small>}
+          <span className="card-link">Externes HTTPS öffnen <ArrowRight size={15} /></span>
+        </button>
       </div>
     </section>
   </div>;

@@ -290,6 +290,30 @@ footer span { padding: 0 5px; }
 .overview-card b { font-size: 23px; color: #e7edf7; }
 .overview-card small { color: #aebdd0; font-size: 13px; line-height: 1.4; }
 .card-link { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 10px; color: #a9ceff; font-size: 13px; }
+.external-overview-card { min-width: 0; }
+.external-overview-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; font-weight: 600; line-height: 1.4;
+}
+.external-overview-status::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+}
+.external-overview-status.muted { color: #aebdd0; }
+.external-overview-card small + small { margin-top: -3px; }
+@media (prefers-color-scheme: light) {
+  .external-overview-card {
+    background: #fff; border-color: #d3deeb; color: #203147;
+  }
+  .external-overview-card:hover, .external-overview-card:focus-visible {
+    background: #f3f6fa; border-color: #7195bd;
+  }
+  .external-overview-card .trust-icon { background: #e5eef9; color: #245c9e; }
+  .external-overview-card b { color: #203147; }
+  .external-overview-card small, .external-overview-status.muted { color: #50637b; }
+  .external-overview-card .card-link { color: #245c9e; }
+  .external-overview-card .ok { color: #206344 !important; }
+  .external-overview-card .warning { color: #795116 !important; }
+}
 .next-action { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 10px; padding: 13px; border: 1px solid #3a526f; border-radius: 9px; background: #192b40; }
 .next-action > svg { flex: 0 0 19px; color: #a9ceff; }
 .next-action span { flex: 1; display: grid; gap: 4px; }

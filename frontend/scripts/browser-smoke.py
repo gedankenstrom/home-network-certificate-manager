@@ -170,6 +170,9 @@ def main():
                 reply(dict(id="a"*32, status="completed", step="Laborprüfung abgeschlossen")); return
             data = {
                 "/api": dict(status="ok", name="Certificate Manager"),
+                "/api/tailscale/summary": state.get("external_summary", dict(enabled=False, total=0,
+                    active=0, inactive=0, serve=0, funnel=0, issues=0)),
+                "/api/tailscale/status": dict(enabled=False, image_ready=False, targets=[], services=[]),
                 "/api/certificates": counts, "/api/ca": ca, "/api/infrastructure": infra,
                 "/api/domain-policy": dict(zones=["home.arpa"]),
                 "/api/service-links": dict(links=[dict(name="Technitium DNS", url="/test-service/dns"),
@@ -397,6 +400,33 @@ def main():
                 page.get_by_role("button", name="Zurück zur Vertrauensstelle").click()
                 page.get_by_role("link", name="Dashboard", exact=True).click()
                 passed("Anmeldung, Fehler und Dashboard")
+                card = page.locator(".external-overview-card")
+                expect(card).to_contain_text("Deaktiviert")
+                card.click()
+                expect(page).to_have_url(__import__("re").compile(r"#external$"))
+                page.get_by_role("link", name="Dashboard", exact=True).click()
+                state["external_summary"] = dict(enabled=True, total=4, active=2, inactive=2, serve=2, funnel=1, issues=1)
+                page.get_by_role("button", name="Aktualisieren").click()
+                expect(card).to_contain_text("4 Freigaben")
+                expect(card).to_contain_text("2 aktiv · 2 inaktiv")
+                expect(card).to_contain_text("2 privat (Serve) · 1 öffentlich (Funnel)")
+                expect(card).to_contain_text("Freigabe(n) prüfen")
+                state["fail"] = "/api/tailscale/summary"
+                page.get_by_role("button", name="Aktualisieren").click()
+                expect(card).to_contain_text("Nicht verfügbar")
+                state["fail"] = None
+                state.pop("external_summary")
+                page.get_by_role("button", name="Aktualisieren").click()
+                expect(card).to_contain_text("Deaktiviert")
+                viewport = page.viewport_size
+                for scheme in ("light", "dark"):
+                    page.emulate_media(color_scheme=scheme)
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    expect(card).to_be_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                page.set_viewport_size(viewport)
+                page.emulate_media(color_scheme="no-preference")
+                passed("HTTPS-Übersicht, Status, Fehler und mobile Darstellung")
                 for name in ("Dienstzertifikate", "Vertrauensstelle", "Automatische Erneuerung"):
                     page.locator(".overview-card").filter(has=page.get_by_text(name, exact=True)).click()
                     expect(page).to_have_url(__import__("re").compile(r"#(certificates|ca|acme)$"))

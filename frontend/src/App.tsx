@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ShieldCheck, LayoutDashboard, Award, Server, RefreshCw, Settings,
   Activity, Clock, LockKeyhole, AlertTriangle, CheckCircle2, XCircle, Trash2, Plus, ArrowLeft,
@@ -10,6 +10,7 @@ import { AuthGate, type AuthSession } from "./Login";
 import { apiFetch } from "./api";
 import { JobProgress } from "./JobProgress";
 import { Overview } from "./Overview";
+import { isExternalSummary, type ExternalSummary } from "./externalSummary";
 import { PkiActivityNotice } from "./PkiActivityNotice";
 import { SystemView, SettingsView, readRefreshSeconds, saveRefreshSeconds } from "./SystemViews";
 
@@ -205,6 +206,24 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [caLoadError, setCaLoadError] = useState<string | null>(null);
+  const [externalSummary, setExternalSummary] = useState<ExternalSummary | null>(null);
+  const [externalSummaryError, setExternalSummaryError] = useState(false);
+  const summaryPending = useRef(false);
+  const loadExternalSummary = useCallback(async () => {
+    if (summaryPending.current) return;
+    summaryPending.current = true;
+    try {
+      const response = await apiFetch("/api/tailscale/summary", { cache: "no-store", signal: AbortSignal.timeout(125_000) });
+      if (!response.ok) throw new Error();
+      const data: unknown = await response.json();
+      if (!isExternalSummary(data)) throw new Error();
+      setExternalSummary(data);
+      setExternalSummaryError(false);
+    } catch {
+      setExternalSummary(null);
+      setExternalSummaryError(true);
+    } finally { summaryPending.current = false; }
+  }, []);
 
   const loadData = useCallback(async () => {
     const [apiResult, certResult, caResult, infraResult, policyResult, linksResult] = await Promise.allSettled([
@@ -268,9 +287,16 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
 
   useEffect(() => {
     void loadData();
-    const timer = window.setInterval(() => void loadData(), refreshSeconds * 1000);
+    const timer = window.setInterval(() => {
+      void loadData();
+      if (currentPage() === "dashboard") void loadExternalSummary();
+    }, refreshSeconds * 1000);
     return () => window.clearInterval(timer);
-  }, [loadData, refreshSeconds]);
+  }, [loadData, loadExternalSummary, refreshSeconds]);
+
+  useEffect(() => {
+    if (page === "dashboard") void loadExternalSummary();
+  }, [page, loadExternalSummary]);
 
   const certificates = certificateData?.certificates ?? [];
 
@@ -404,7 +430,8 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
           <>
         <Overview certificates={certificateData} ca={caData} caError={caLoadError}
           infrastructure={infrastructureData} error={loadError} loading={loading}
-          updated={lastUpdated} navigate={navigate} refresh={() => void loadData()} />
+          external={externalSummary} externalError={externalSummaryError}
+          updated={lastUpdated} navigate={navigate} refresh={() => { void loadData(); void loadExternalSummary(); }} />
           </>
         ) : page === "ca" ? (
           <CaView data={caData} error={caLoadError} refresh={() => void loadData()} />

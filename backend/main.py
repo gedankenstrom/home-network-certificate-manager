@@ -567,6 +567,11 @@ def tailscale_status():
     return host_agent_request("/tailscale/status", timeout=120)
 
 
+@app.get("/api/tailscale/summary")
+def tailscale_summary():
+    return host_agent_request("/tailscale/summary", timeout=120)
+
+
 @app.post("/api/tailscale/action")
 def tailscale_action(payload: TailscaleAction):
     return host_agent_request("/tailscale/action", "POST", payload.model_dump(exclude_none=True), timeout=330)

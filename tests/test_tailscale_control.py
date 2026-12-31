@@ -36,6 +36,29 @@ class TailscaleControlTests(unittest.TestCase):
                 self.call({"action": "create", "name": "test"})
             docker.assert_not_called()
 
+    def test_summary_disabled_does_not_query_docker_or_policy(self):
+        state = {"enabled": False, "services": self.state["services"]}
+        with patch.object(ts, "secure_json", return_value=state), \
+             patch.object(ts, "policy") as policy, patch.object(ts, "node_status") as node:
+            result = ts.handle({"action": "summary"})
+        self.assertEqual(result, dict(enabled=False, total=1, active=0, inactive=1,
+                                      serve=0, funnel=0, issues=0))
+        policy.assert_not_called()
+        node.assert_not_called()
+
+    def test_summary_counts_modes_and_only_running_nodes_as_active(self):
+        services = {
+            "a": dict(mode="serve"), "b": dict(mode="funnel"),
+            "c": dict(mode="off"), "d": dict(mode="blocked"),
+        }
+        records = [dict(status="Running", url="https://example.ts.net"),
+                   dict(status="Stopped", url=""), dict(status="NeedsLogin", url=""),
+                   dict(status="Unavailable", url="")]
+        with patch.object(ts, "public_record", side_effect=records):
+            result = ts.overview_summary(dict(enabled=True, services=services))
+        self.assertEqual(result, dict(enabled=True, total=4, active=1, inactive=3,
+                                      serve=1, funnel=1, issues=2))
+
     def test_funnel_requires_separate_confirmation(self):
         with patch.object(ts, "target_for", return_value=self.obj), patch.object(ts, "apply_mode") as apply:
             with self.assertRaises(ts.Refused):
