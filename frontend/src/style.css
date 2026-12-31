@@ -608,7 +608,7 @@ button:not(.overview-card):not(.ca-action):not(.next-action),
 .external-https h2 { font-size: 19px; }
 .external-https h3 { font-size: 15px; }
 .external-https p { color: var(--text-muted); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-.external-https a:not(.secondary-button) { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.external-https a:not(.secondary-button):not(.primary-button) { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .external-https .external-overview, .external-https .external-service-card, .external-https .external-empty {
   background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 12px; min-width: 0;
 }
@@ -682,6 +682,12 @@ button:not(.overview-card):not(.ca-action):not(.next-action),
 .external-https .external-actions { border-top: 1px solid var(--card-border); padding-top: 12px; }
 .external-https :is(.secondary-button,.primary-button) { font-size: 12px; gap: 6px; min-height: 34px; padding: 7px 12px; cursor: pointer; }
 .external-https a.secondary-button { text-decoration: none; }
+.external-https a.external-login-action {
+  background: var(--link); border-color: var(--link); color: var(--input-bg);
+  text-decoration: none; font-weight: 700; min-height: 42px; padding: 9px 16px;
+}
+.external-https a.external-login-action:hover { background: var(--link); color: var(--input-bg); filter: brightness(.94); }
+.external-https a.external-login-action:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
 .external-https .external-icon-button:not(:disabled):hover {
   border-color: var(--ui-primary-border); background: var(--ui-hover); color: var(--ui-primary-text);
 }
@@ -861,7 +867,6 @@ button:not(.overview-card):not(.ca-action):not(.next-action),
 }
 .external-https .external-inline-enrollment .external-enrollment-form > label:has(input[type="checkbox"]),
 .external-https .external-inline-enrollment .external-enrollment-form > :is(details,p,button) { grid-column: 1 / -1; }
-.external-https .external-protocol-options { display: grid; gap: 8px; margin-top: 8px; }
 .external-https .external-add .external-create-form { display: grid; gap: 12px; }
 .external-https .external-add .external-add-fields, .external-https .external-add .external-add-name { max-width: 560px; }
 .external-https .external-add .external-add-footer { justify-content: flex-start; }
@@ -947,9 +952,9 @@ button:not(.overview-card):not(.ca-action):not(.next-action),
 .external-https .external-target-assignments { overflow-wrap: anywhere; }
 .external-https .external-target-dependency { font-size: 11px; color: var(--text-muted); }
 
-/* The three target choices share the dashboard's existing controls and tokens. */
+/* Target choices share the dashboard's existing controls and tokens. */
 .external-https .external-add .external-kind-options {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .external-https .external-add .external-kind-options label:has(input[type="radio"]) {
   min-width: 0;
@@ -964,7 +969,7 @@ button:not(.overview-card):not(.ca-action):not(.next-action),
 .external-https .external-add .external-kind-options label.selected::after {
   border-color: var(--selection-border);
 }
-@container (max-width: 720px) {
+@container (max-width: 430px) {
   .external-https .external-add .external-kind-options {
     grid-template-columns: 1fr;
   }

@@ -53,6 +53,22 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(ts.effective_policy(self.policy, state)["network_targets"]), 1)
         self.assertEqual(ts.effective_policy({"targets": [], "dashboard_private_network_targets": False}, state)["network_targets"], [])
 
+    def test_configured_target_can_be_removed_without_changing_host_policy(self):
+        configured = ts.validate_enrollment(self.policy, self.target)
+        policy = {**self.policy, "network_targets": [configured]}
+        state = {"enabled": True, "services": {"a": {"kind": "network", "container": "pi"}}}
+        with patch.object(ts, "secure_json", return_value=state), patch.object(ts, "policy", return_value=policy), patch.object(ts, "save"):
+            request = {"action": "remove_target", "name": "pi", "confirmed": True}
+            with self.assertRaises(ts.Refused):
+                ts.handle(request)
+            state["services"].clear()
+            with self.assertRaises(ts.Refused):
+                ts.handle({**request, "confirmed": False})
+            ts.handle(request)
+            self.assertEqual(ts.effective_policy(policy, state)["network_targets"], [])
+            self.assertEqual(policy["network_targets"], [configured])
+            self.assertEqual(state["removed_configured_targets"], ["pi"])
+
     def test_enroll_and_remove_require_confirmation_and_no_active_service(self):
         state = {"enabled": True, "services": {}}
         with patch.object(ts, "secure_json", return_value=state), patch.object(ts, "policy", return_value=self.policy), patch.object(ts, "save"):

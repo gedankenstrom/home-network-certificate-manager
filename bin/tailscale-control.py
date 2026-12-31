@@ -147,7 +147,9 @@ def validate_enrollment(p, target):
 
 
 def effective_policy(p, state):
-    targets = list(p.get("network_targets", []))
+    removed = {name for name in state.get("removed_configured_targets", []) if isinstance(name, str)}
+    targets = [t for t in p.get("network_targets", [])
+               if not isinstance(t, dict) or t.get("name") not in removed]
     for target in state.get("enrolled_targets", []):
         try:
             checked = validate_enrollment(p, target)
@@ -156,6 +158,21 @@ def effective_policy(p, state):
         except Refused:
             continue
     return {**p, "network_targets": targets}
+
+
+def removable_network_target(state, record):
+    """Only targets created with a share may be collected after their last use."""
+    name = record.get("container")
+    if record.get("kind") != "network" or not isinstance(name, str):
+        return None
+    enrolled = state.get("enrolled_targets", [])
+    if not any(isinstance(t, dict) and t.get("name") == name and t.get("auto_created") is True
+               for t in enrolled):
+        return None
+    if any(r.get("id") != record.get("id") and r.get("kind") == "network" and r.get("container") == name
+           for r in state["services"].values()):
+        return None
+    return name
 
 
 def preferences(state):
@@ -679,7 +696,8 @@ def handle(req, snapshot=None):
     state = snapshot if snapshot is not None else secure_json(statepath, {"enabled": False, "services": {}})
     if action == "summary":
         return overview_summary(state)
-    p = effective_policy(policy(), state)
+    configured_policy = policy()
+    p = effective_policy(configured_policy, state)
     services = state["services"]
     if action == "npm_targets":
         if not state["enabled"] or not npm_suggestions_enabled(p):
@@ -721,6 +739,7 @@ def handle(req, snapshot=None):
         changed = False
         for r in services.values():
             record = public_record(r)
+            record["removable_network_target"] = removable_network_target(state, r)
             node_id = record.pop("_node_id", "")
             if node_id and not r.get("node_id"):
                 r["node_id"] = node_id
@@ -739,6 +758,9 @@ def handle(req, snapshot=None):
                 "remote_delete_configured": remote_delete_configured,
                 "targets": p["targets"], "network_targets": networks,
                 "discovered_targets": discovered, "network_enrollment": enrollment_rules(p),
+                "configured_names": [t["name"] for t in configured_policy.get("network_targets", [])
+                                     if isinstance(t, dict) and isinstance(t.get("name"), str)
+                                     and t["name"] not in state.get("removed_configured_targets", [])],
                 "enrolled_names": [t["name"] for t in state.get("enrolled_targets", [])
                                    if isinstance(t, dict) and isinstance(t.get("name"), str)],
                 "services": records}
@@ -796,7 +818,11 @@ def handle(req, snapshot=None):
         enrolled = state.get("enrolled_targets", [])
         remaining = [t for t in enrolled if isinstance(t, dict) and t.get("name") != name]
         if len(remaining) == len(enrolled):
-            raise Refused("Nur im Dashboard angelegte Ziele können entfernt werden.")
+            if not any(isinstance(t, dict) and t.get("name") == name for t in p.get("network_targets", [])):
+                raise Refused("Netzwerkziel nicht gefunden.")
+            removed = state.setdefault("removed_configured_targets", [])
+            if name not in removed:
+                removed.append(name)
         state["enrolled_targets"] = remaining
         save(statepath, state)
         return {"ok": True}
@@ -807,14 +833,27 @@ def handle(req, snapshot=None):
         if any(r["name"] == name for r in services.values()):
             raise Refused("Dieser Gerätename wird bereits verwaltet.")
         remote = req.get("network_target")
+        new_target = None
         if remote is not None:
             if container is not None:
                 raise Refused("Nur ein Zieltyp ist erlaubt.")
+            if req.get("address") is not None:
+                if req.get("confirmed") is not True:
+                    raise Refused("Bestätigung der Dienstadresse erforderlich.")
+                new_target = validate_enrollment(p, {"name": remote, "address": req["address"], "ports": [port],
+                    "scheme": req.get("scheme"), "tls_name": req.get("tls_name") or req["address"]})
+                if any(isinstance(t, dict) and t.get("name") == remote for t in p.get("network_targets", [])):
+                    raise Refused("Dieser Gerätename ist bereits eingetragen.")
+                if len(state.get("enrolled_targets", [])) >= 100:
+                    raise Refused("Maximale Anzahl Netzwerkziele erreicht.")
+                p = {**p, "network_targets": [*p.get("network_targets", []), new_target]}
             container = remote
             obj = network_target(p, container, port)
             if any(r.get("kind") == "network" and r.get("network_target") == obj for r in services.values()):
                 raise Refused("Dieser Dienst wird bereits verwaltet.")
         else:
+            if req.get("address") is not None:
+                raise Refused("Dienstadresse nur für Netzwerkziele erlaubt.")
             obj = target_for(p, container, port)
             if any(r.get("container_id") == obj["Id"] and r["port"] == port for r in services.values()):
                 raise Refused("Dieser Dienst wird bereits verwaltet.")
@@ -830,6 +869,8 @@ def handle(req, snapshot=None):
             r.update(kind="network", network_target=obj)
         else:
             r["container_id"] = obj["Id"]
+        if new_target is not None:
+            state.setdefault("enrolled_targets", []).append({**new_target, "auto_created": True})
         services[id_] = r
         save(statepath, state)
         folder = BASE / id_
@@ -840,6 +881,8 @@ def handle(req, snapshot=None):
             try:
                 cleanup(r)
                 services.pop(id_)
+                if new_target is not None:
+                    state["enrolled_targets"] = [t for t in state["enrolled_targets"] if t.get("name") != remote]
                 save(statepath, state)
             except Refused:
                 pass  # Keep journal for explicit removal.
@@ -922,9 +965,13 @@ def handle(req, snapshot=None):
             raise Refused("Unsicherer Zustandsordner.")
         if folder.exists():
             shutil.rmtree(folder)
+        target_to_remove = removable_network_target(state, r)
         services.pop(id_)
+        if target_to_remove:
+            state["enrolled_targets"] = [t for t in state.get("enrolled_targets", [])
+                                         if not isinstance(t, dict) or t.get("name") != target_to_remove]
         save(statepath, state)
-        return {"ok": True}
+        return {"ok": True, **({"removed_network_target": target_to_remove} if target_to_remove else {})}
     if action == "mode":
         mode = req.get("mode")
         if r["mode"] in ("unknown", "blocked"):
