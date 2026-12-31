@@ -1,0 +1,107 @@
+# Optionales externes HTTPS
+
+Die lokale CA und ihre Erneuerung funktionieren weiterhin ohne Tailscale. Die Integration ist nach der Installation deaktiviert. Für jeden ausgewählten HTTP-Dienst wird ein eigener, dauerhaft gespeicherter Tailscale-Knoten angelegt. Serve ist im Tailnet erreichbar. Funnel macht den Dienst öffentlich im Internet erreichbar. HTTPS ersetzt keine Anmeldung am Dienst.
+
+## Voraussetzungen
+
+- Debian mit systemd und Docker sowie eine installierte HNCM-Host-Verwaltung.
+- Ein Tailnet mit MagicDNS und HTTPS. Für Funnel müssen die entsprechenden Tailnet-Berechtigungen und Kontolimits passen.
+- Ein vertrauenswürdiges lokales Python-Image für das kleine Weiterleitungsprogramm. Verwendbar ist beispielsweise das bereits installierte HNCM-Backend-Image anhand seiner unveränderlichen Image-ID.
+- Ein einzeln freigegebener HTTP-Container oder ein erreichbares privates Netzwerkgerät. Verwaltung, CA, DNS und der gesamte Reverse-Proxy dürfen nicht freigegeben werden.
+
+## Ziele vorbereiten
+
+Die Administration legt `/etc/cert-manager/tailscale-targets.json` als root-eigene Datei mit Modus 0600 an. Es werden ausschließlich die hier aufgeführten Ziele und Ports akzeptiert. Die Image-ID lässt sich mit `docker inspect --format '{{.Image}}' <backend-container>` ermitteln. Die Beispielwerte müssen ersetzt werden.
+
+```json
+{
+  "relay_image": "sha256:<64-stellige-image-id>",
+  "targets": [
+    {
+      "container": "paperless-web",
+      "ports": [8000],
+      "local_url": "https://paperless.home.arpa"
+    }
+  ],
+  "network_targets": [
+    {
+      "name": "raspberry-pi",
+      "address": "192.168.1.42",
+      "ports": [8080],
+      "scheme": "http"
+    }
+  ]
+}
+```
+
+Der ausgewählte Container muss laufen und ein eigenständiges Docker-Netzwerk unterstützen. Keine Host-Netzwerke oder gemeinsam genutzten Container-Netzwerk-Namensräume. Prüfe vor der Freigabe, ob der Port ausschließlich den gewünschten Dienst bedient und dessen Anmeldung eingerichtet ist. Nach einem Container-Neuaufbau muss die Freigabe entfernt und neu angelegt werden.
+
+Für ein Gerät wie einen Raspberry Pi wird kein Agent auf dem Gerät benötigt. Der Manager muss dessen feste private IPv4-Adresse und den freigegebenen Port aus Docker erreichen können. Bei `scheme: "https"` prüft der Weiterleiter das Zertifikat mit den vertrauenswürdigen Systemzertifikaten des Relay-Images. Mit `tls_name` lässt sich der Zertifikatsname angeben, falls er von der IP-Adresse abweicht. Bei HTTP bleibt die Strecke zum Gerät unverschlüsselt. Nur den gewünschten Webdienst freigeben. Änderungen an einem bestehenden Ziel erfordern das Entfernen und erneute Anlegen der Freigabe.
+
+## Optionale Erkennung und Aufnahme im Dashboard
+
+Die geschützte Host-Konfiguration kann die automatische Docker-Erkennung mit `"docker_discovery": true` erlauben. Dann werden laufende, geeignete Container mit ihren in Docker deklarierten TCP-Ports angeboten. Ein deklarierter Port ist kein Nachweis für HTTP. Prüfe den Dienst vor der Freigabe. Die Erkennung ist standardmäßig deaktiviert und erlaubt Zugriff auf alle erkannten geeigneten Container. Für engere Kontrolle die einzelnen `targets` verwenden.
+
+Für Netzwerkgeräte kann die Administration zusätzlich begrenzte Aufnahmebereiche hinterlegen. Beispiel für genau eine Adresse und einen Port
+
+```json
+"network_enrollment": [
+  {"cidr": "192.168.1.42/32", "ports": [8080], "schemes": ["http"]}
+]
+```
+
+Diese Einträge werden der bestehenden JSON-Konfiguration hinzugefügt. Erst danach kann ein Administrator passende Geräte im Dashboard eintragen und entfernen. Die Aufnahme startet keine Freigabe. Es werden keine Netzwerkadressen oder Ports gescannt. Verwende möglichst einzelne Adressen und Ports. Insbesondere Verwaltungsoberflächen, Datenbanken und CA-Dienste dürfen nicht als Netzwerkziel freigegeben werden. Eingetragene Geräte werden mit der Tailscale-Zustandssicherung gesichert. Änderungen an den Host-Regeln gelten auch für bereits eingetragene Ziele bei weiteren Verwaltungsaktionen.
+
+Beim Update bestehender Installationen müssen die neuen Dateien und die beiden systemd-Einheiten installiert werden. Die Installation aktiviert nur den geschützten Steuerkanal, erstellt jedoch keine Tailscale-Knoten. Der Kanal kann mit `systemctl status cert-manager-tailscale.socket` geprüft werden.
+
+## Verwendung
+
+1. Im Dashboard **Externes HTTPS** öffnen und die Integration aktivieren.
+2. Das festgelegte Tailscale-Image bei Bedarf herunterladen. Hierfür ist Internetzugang nötig.
+3. Ein freigegebenes Ziel auswählen und einen eindeutigen Gerätenamen vergeben.
+4. Über den angezeigten Tailscale-Link anmelden. Die Anmeldung und Tailnet-Richtlinien werden bei Tailscale verwaltet. Der tatsächliche DNS-Name wird nach der Anmeldung ermittelt.
+5. Serve auswählen oder Funnel nach ausdrücklicher Bestätigung aktivieren. Bei fehlenden Tailnet-Rechten die Tailscale-Verwaltung prüfen. HNCM ändert keine Tailnet-Richtlinien.
+6. Öffentliche Funnel-Adressen prüft der Manager vom Host aus bis zu drei Minuten lang. Laut Tailscale kann die öffentliche DNS-Verteilung bis zu zehn Minuten dauern. Prüfe bei Bedarf später erneut. Private Serve-Adressen prüfst du über den angezeigten Link auf einem verbundenen Tailnet-Gerät.
+
+Beim Deaktivieren werden verwaltete Freigaben zurückgesetzt und die zugehörigen Container gestoppt. Für das automatische Entfernen aus Tailscale ist ein OAuth-Zugang erforderlich. Der Manager gleicht Geräte-ID und Namen ab und löscht anschließend die lokale Identität. Bei einem API-Fehler bleiben die lokalen Daten für einen erneuten Versuch erhalten. Ohne OAuth kann ausdrücklich nur lokal entfernt werden. Der Tailscale-Eintrag muss dann gegebenenfalls manuell gelöscht werden.
+
+### Automatisches Entfernen einrichten
+
+Erstelle in der Tailscale-Verwaltung einen OAuth-Client mit `devices:core` und den erforderlichen Tags. Die Berechtigungen müssen die verwalteten Knoten umfassen. Hinterlege die Zugangsdaten ausschließlich auf dem Host in `/etc/cert-manager/tailscale-oauth.json` als root-eigene Datei mit Modus 0600. Das Format lautet
+
+```json
+{
+  "client_id": "DEINE_CLIENT_ID",
+  "client_secret": "DEIN_CLIENT_SECRET",
+  "tailnet": "-"
+}
+```
+
+Der Zugang erlaubt Geräteverwaltung im Tailnet und ist entsprechend zu schützen. Keine Geheimnisse im Dashboard oder in Git speichern. Bei fehlender Berechtigung verweigert Tailscale die Löschung. Prüfe dann die OAuth- und Tag-Berechtigungen.
+
+## Sicherung und Wiederherstellung
+
+Die Tailscale-Identitäten enthalten private Schlüssel und sind in der normalen CA-Sicherung nicht enthalten. Die Integration zuerst im Dashboard deaktivieren. Anschließend mit einem öffentlichen age-Schlüssel separat verschlüsseln.
+
+```sh
+sudo python3 /opt/cert-manager/bin/tailscale-state-backup.py backup \
+  --recipient 'age1…' --output /root/hncm-tailscale.tar.age
+```
+
+Den privaten age-Schlüssel getrennt aufbewahren. Die Sicherung und den Schlüssel geschützt kopieren. Die Host-Zielkonfiguration separat sichern. Eine Wiederherstellung verlangt ein leeres Ziel und den privaten age-Schlüssel auf dem wiederherstellenden Host. Bestehende Daten werden nicht überschrieben.
+
+```sh
+sudo python3 /opt/cert-manager/bin/tailscale-state-backup.py restore \
+  --identity /geschuetzter/pfad/backup.key --input /geschuetzter/pfad/hncm-tailscale.tar.age \
+  --confirm-restore
+```
+
+Vor der Wiederherstellung muss die frühere Instanz dauerhaft gestoppt sein. Dieselbe Knotenidentität darf nie gleichzeitig auf zwei Hosts laufen. Die Wiederherstellung startet keine Container und aktiviert keine Freigaben. Ziele und Image-ID prüfen, Integration aktivieren und das Gerät ausdrücklich starten. Danach die Betriebsart erneut auswählen. Den privaten Sicherungsschlüssel nach Gebrauch vom Host entfernen.
+
+## Sicherheitsgrenzen
+
+Der Backend-Container erhält keinen Docker-Socket. Ein eng begrenzter, root-seitiger Dienst verarbeitet nur festgelegte Aktionen. Jeder Knoten erhält ein eigenes internes Docker-Netz und einen lokalen, unprivilegierten TCP-Weiterleiter zum freigegebenen Ziel. Der Weiterleiter bindet nur an die Loopback-Adresse des Knotens. Die Tailscale-Container benötigen zusätzlich ausgehenden Netzwerkzugang. Docker und die geschützte Host-Konfiguration bleiben sicherheitskritisch.
+
+Die Tailscale-Anmeldung kann einen freien Geräteslot benötigen. Öffentlich ausgestellte Zertifikatsnamen können in Certificate-Transparency-Protokollen erscheinen. Kontolimits, MagicDNS, HTTPS und Funnel-Berechtigungen werden von Tailscale bestimmt. Externe Zertifikate verwaltet Tailscale.
+
+Weitere Informationen bieten die [Docker-Parameter](https://tailscale.com/docs/features/containers/docker/docker-params), [Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) und [Funnel](https://tailscale.com/docs/features/tailscale-funnel).

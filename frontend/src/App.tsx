@@ -4,6 +4,7 @@ import {
   Activity, Clock, LockKeyhole, AlertTriangle, CheckCircle2, XCircle, Trash2, Plus, ArrowLeft,
   Globe, Network, ExternalLink, LogOut, ArrowRight,
 } from "lucide-react";
+import { ExternalHttps } from "./ExternalHttps";
 import { AcmeView, CaView } from "./OperationsViews";
 import { AuthGate, type AuthSession } from "./Login";
 import { apiFetch } from "./api";
@@ -161,8 +162,8 @@ export default function App() {
   return <AuthGate>{(session, logout) => <Dashboard session={session} logout={logout} />}</AuthGate>;
 }
 
-type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings";
-const pages: Page[] = ["dashboard", "certificates", "ca", "acme", "system", "settings"];
+type Page = "dashboard" | "certificates" | "ca" | "acme" | "system" | "settings" | "external";
+const pages: Page[] = ["dashboard", "certificates", "ca", "acme", "system", "settings", "external"];
 function currentPage(): Page {
   if (window.location.hash === "#ca/setup") return "ca";
   const hash = window.location.hash.slice(1) as Page;
@@ -373,6 +374,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
           <a href="#certificates" className={page === "certificates" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("certificates"); }}><Award size={18} /> Zertifikate</a>
           <a href="#ca" className={page === "ca" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("ca"); }}><Server size={18} /> Vertrauensstelle (CA)</a>
           <a href="#acme" className={page === "acme" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("acme"); }}><RefreshCw size={18} /> Automatische Erneuerung</a>
+          <a href="#external" className={page === "external" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("external"); }}><Globe size={18} /> Externes HTTPS</a>
           <a href="#system" className={page === "system" ? "active" : ""} onClick={(event) => { event.preventDefault(); navigate("system"); }}><Activity size={18} /> Systemstatus</a>
         </nav>
         <div className="sidebar-bottom">
@@ -382,7 +384,7 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
             <div className="account-info"><span>Angemeldet als</span><strong title={session.username}>{session.username}</strong></div>
             <button type="button" title="Abmelden" aria-label="Abmelden" onClick={() => void logout()}><LogOut size={17} /></button>
           </div>
-          <div className="version">VERSION 0.7.2</div>
+          <div className="version">VERSION 0.8.0</div>
         </div>
       </aside>
 
@@ -390,8 +392,8 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
         <header>
           <div>
             <div className="eyebrow">HOME NETWORK / ZERTIFIKATE</div>
-            <h1>{{ dashboard: "Dashboard", certificates: "Zertifikate", ca: "Vertrauensstelle (CA)", acme: "Automatische Erneuerung", system: "Systemstatus", settings: "Einstellungen" }[page]}</h1>
-            <p>{{ dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Prüfe deine Root-CA und Zwischenstelle oder plane eine Erneuerung.", acme: "Prüfe, wann Dienstzertifikate automatisch erneuert werden.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
+            <h1>{{ external: "Externes HTTPS", dashboard: "Dashboard", certificates: "Zertifikate", ca: "Vertrauensstelle (CA)", acme: "Automatische Erneuerung", system: "Systemstatus", settings: "Einstellungen" }[page]}</h1>
+            <p>{{ external: "Optionale Freigaben über Tailscale verwalten.", dashboard: "Überblick über deine interne Zertifikatsinfrastruktur.", certificates: "Einzelne interne Host-Zertifikate ausstellen und verwalten.", ca: "Prüfe deine Root-CA und Zwischenstelle oder plane eine Erneuerung.", acme: "Prüfe, wann Dienstzertifikate automatisch erneuert werden.", system: "Verfügbarkeit und Handlungsbedarf deiner Zertifikatsinfrastruktur.", settings: "Anzeige und wirksame Konfiguration des Certificate Managers." }[page]}</p>
           </div>
           <div className="readonly"><LockKeyhole size={15} /> {page === "dashboard" ? "Monitoring" : "Verwaltung"}</div>
         </header>
@@ -410,6 +412,8 @@ function Dashboard({ session, logout }: { session: AuthSession; logout: () => Pr
           <AcmeView renew={renewCertificate}
             busy={renewBusy} message={actionMessage} refreshSeconds={refreshSeconds}
             job={currentJob?.action === "renew" ? currentJob : null} />
+        ) : page === "external" ? (
+          <ExternalHttps />
         ) : page === "system" ? (
           <SystemView refreshSeconds={refreshSeconds} />
         ) : page === "settings" ? (

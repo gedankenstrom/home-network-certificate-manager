@@ -1,0 +1,12 @@
+[Unit]
+Description=Certificate Manager restricted Tailscale request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/tailscale-control.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+RuntimeMaxSec=340

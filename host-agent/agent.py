@@ -29,6 +29,7 @@ from renewal_status import renewal_status
 from pki_production_status import public_status as pki_public_status
 import pki_approval_socket
 import pki_setup_socket
+import tailscale_socket
 
 DOMAIN_ZONES = configured_zones()
 MAX_BODY_SIZE = 4096
@@ -174,6 +175,16 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/tailscale/status" and not parsed.query:
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                send_json(self, 200, tailscale_socket.request({"action": "status"}))
+            except (OSError, ValueError):
+                send_json(self, 503, {"error": "Optionale HTTPS-Verwaltung nicht erreichbar."})
+            return
         if parsed.path == "/pki/wizard-backup-download" and not parsed.query:
             ok, message = self.authorized()
             if not ok:
@@ -318,6 +329,19 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = self.path.lstrip("/")
+        if action == "tailscale/action":
+            ok, message = self.authorized()
+            if not ok:
+                send_json(self, 401, {"error": message})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 8192:
+                    raise ValueError()
+                send_json(self, 200, tailscale_socket.request(json.loads(self.rfile.read(length))))
+            except (OSError, ValueError, TypeError):
+                send_json(self, 503, {"error": "Optionale HTTPS-Verwaltung nicht erreichbar."})
+            return
         if action in ('pki/wizard-stage-preview', 'pki/wizard-stage-apply'):
             ok, message = self.authorized()
             if not ok:

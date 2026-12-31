@@ -49,7 +49,7 @@ CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
-APP_VERSION = "0.7.2"
+APP_VERSION = "0.8.0"
 
 app = FastAPI(
     title="Home Network Certificate Manager",
@@ -544,6 +544,32 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
     if not isinstance(result, dict):
         raise HTTPException(status_code=502, detail="Ungültige Antwort vom Host-Agent.")
     return result
+
+
+class TailscaleAction(BaseModel):
+    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target)$")
+    id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    name: str | None = Field(default=None, max_length=63)
+    container: str | None = Field(default=None, max_length=128)
+    network_target: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+    address: str | None = Field(default=None, max_length=15)
+    scheme: str | None = Field(default=None, pattern=r"^(http|https)$")
+    tls_name: str | None = Field(default=None, max_length=253)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    mode: str | None = Field(default=None, pattern=r"^(off|serve|funnel)$")
+    confirmed: bool = False
+    public_confirmed: bool = False
+    local_only: bool = False
+
+
+@app.get("/api/tailscale/status")
+def tailscale_status():
+    return host_agent_request("/tailscale/status", timeout=120)
+
+
+@app.post("/api/tailscale/action")
+def tailscale_action(payload: TailscaleAction):
+    return host_agent_request("/tailscale/action", "POST", payload.model_dump(exclude_none=True), timeout=330)
 
 
 @app.get("/api/pki/production-status")

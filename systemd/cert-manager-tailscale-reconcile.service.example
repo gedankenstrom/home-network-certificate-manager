@@ -1,0 +1,11 @@
+[Unit]
+Description=Check managed Tailscale relay network namespaces
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/cert-manager/bin/tailscale-control.py --reconcile
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStartSec=180

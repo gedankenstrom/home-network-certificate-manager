@@ -1,0 +1,13 @@
+[Unit]
+Description=Certificate Manager optional Tailscale control socket
+
+[Socket]
+ListenStream=/run/cert-manager-tailscale.sock
+SocketUser=root
+SocketGroup=cert-manager
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

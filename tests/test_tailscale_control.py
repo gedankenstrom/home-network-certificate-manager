@@ -1,0 +1,136 @@
+import copy
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("ts_control", Path(__file__).resolve().parents[1] / "bin/tailscale-control.py")
+ts = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ts)
+
+
+class TailscaleControlTests(unittest.TestCase):
+    def setUp(self):
+        self.state = {"enabled": True, "services": {
+            "a" * 32: {"id": "a" * 32, "name": "paperless", "container": "paperless",
+                       "container_id": "b" * 64, "port": 8000, "mode": "off"}}}
+        self.policy = {"targets": [{"container": "paperless", "ports": [8000]}],
+                       "relay_image": "sha256:" + "c" * 64}
+        self.obj = {"Id": "b" * 64, "Config": {"Image": "paperless", "Labels": {}},
+                    "State": {"Running": True}, "HostConfig": {"NetworkMode": "bridge"},
+                    "NetworkSettings": {"Networks": {"hncm-net-" + "a" * 32: {}}}}
+        self.saved = []
+
+    def call(self, request):
+        with patch.object(ts, "secure_json", return_value=self.state), \
+             patch.object(ts, "policy", return_value=self.policy), \
+             patch.object(ts, "save", side_effect=lambda path, value: self.saved.append(copy.deepcopy(value))):
+            return ts.handle(request)
+
+    def test_disabled_default_and_no_implicit_creation(self):
+        self.state = {"enabled": False, "services": {}}
+        with patch.object(ts, "inspect", return_value=None), patch.object(ts, "docker") as docker, \
+             patch.object(ts, "node_status", return_value={}):
+            self.assertFalse(self.call({"action": "status"})["enabled"])
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "create", "name": "test"})
+            docker.assert_not_called()
+
+    def test_funnel_requires_separate_confirmation(self):
+        with patch.object(ts, "target_for", return_value=self.obj), patch.object(ts, "apply_mode") as apply:
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "mode", "id": "a" * 32, "mode": "funnel", "confirmed": True})
+            apply.assert_not_called()
+
+    def test_mode_failure_records_blocked_and_stops_owned_node(self):
+        with patch.object(ts, "target_for", return_value=self.obj), \
+             patch.object(ts, "apply_mode", side_effect=ts.Refused("failure")), \
+             patch.object(ts, "owned", return_value=True), patch.object(ts, "docker", side_effect=[ts.Refused("reset"), None]) as docker:
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "mode", "id": "a" * 32, "mode": "serve", "confirmed": True})
+            self.assertEqual(docker.call_args.args, ("stop", "hncm-ts-" + "a" * 32))
+            self.assertEqual(self.state["services"]["a" * 32]["mode"], "blocked")
+
+    def test_failed_mode_can_retry_after_successful_reset(self):
+        with patch.object(ts, "target_for", return_value=self.obj), \
+             patch.object(ts, "apply_mode", side_effect=ts.Refused("failure")), \
+             patch.object(ts, "owned", return_value=True), patch.object(ts, "docker"):
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "mode", "id": "a" * 32, "mode": "serve", "confirmed": True})
+            self.assertEqual(self.state["services"]["a" * 32]["mode"], "off")
+
+    def test_rejects_replaced_target(self):
+        self.obj["Id"] = "d" * 64
+        with patch.object(ts, "target_for", return_value=self.obj), patch.object(ts, "apply_mode") as apply:
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "mode", "id": "a" * 32, "mode": "serve", "confirmed": True})
+            apply.assert_not_called()
+
+    def test_target_validation_and_protected_names(self):
+        for name in ("step-ca", "cert-manager-backend", "nginx-proxy-manager", "portainer", "tailscale"):
+            with self.subTest(name=name), self.assertRaises(ts.Refused):
+                ts.target_for({"targets": [{"container": name, "ports": [80]}]}, name, 80)
+        for name, port in (("x;id", 80), ("paperless", True), ("paperless", 0), ("paperless", 65536), ("paperless", 81)):
+            with self.subTest(name=name, port=port), self.assertRaises(ts.Refused):
+                ts.target_for(self.policy, name, port)
+
+    def test_checks_image_and_compose_identity(self):
+        self.obj["Config"]["Labels"] = {"com.docker.compose.project": "cert-manager"}
+        with patch.object(ts, "inspect", return_value=self.obj), self.assertRaises(ts.Refused):
+            ts.target_for(self.policy, "paperless", 8000)
+
+    def test_foreign_resources_never_removed(self):
+        with patch.object(ts, "inspect", return_value={"Config": {"Labels": {ts.LABEL: "other"}}}), \
+             patch.object(ts, "docker") as docker:
+            with self.assertRaises(ts.Refused):
+                ts.cleanup(self.state["services"]["a" * 32])
+            docker.assert_not_called()
+
+    def test_provision_is_fixed_and_never_enables_public_access(self):
+        r = self.state["services"]["a" * 32]
+        class Group:
+            gr_gid = 123
+        with patch.object(ts, "docker") as docker, patch.object(ts.grp, "getgrnam", return_value=Group()):
+            ts.provision(r, self.obj, "sha256:" + "c" * 64)
+        calls = [call.args for call in docker.call_args_list]
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(calls[0][:3], ("network", "create", "--internal"))
+        self.assertIn("TS_HOSTNAME=paperless", calls[2])
+        self.assertIn("--log-driver", calls[2])
+        self.assertIn("container:hncm-ts-" + "a" * 32, calls[4])
+        self.assertEqual(calls[4][-1], "8000")
+        self.assertFalse(any("funnel" in call or "serve" in call for call in calls))
+
+    def test_docker_failure_is_not_treated_as_missing(self):
+        class Result:
+            returncode = 1
+            stdout = ""
+            stderr = "Cannot connect to the Docker daemon"
+        with patch.object(ts.subprocess, "run", return_value=Result()), self.assertRaises(ts.Refused):
+            ts.docker("container", "inspect", "example", optional=True)
+
+    def test_unknown_state_never_advertises_url(self):
+        r = self.state["services"]["a" * 32]
+        r["mode"] = "unknown"
+        with patch.object(ts, "node_status", return_value={"dns": "paperless.example.ts.net", "backend": "Running"}):
+            self.assertEqual(ts.public_record(r)["url"], "")
+
+    def test_name_conflict(self):
+        r = self.state["services"]["a" * 32]
+        with patch.object(ts, "node_status", return_value={"dns": "paperless-1.example.ts.net"}):
+            self.assertEqual(ts.public_record(r)["status"], "name_conflict")
+
+    def test_disable_stops_owned_resources_and_preserves_identity(self):
+        with patch.object(ts, "owned", return_value=True), patch.object(ts, "docker") as docker:
+            self.call({"action": "disable"})
+            self.assertFalse(self.state["enabled"])
+            self.assertEqual(len(self.state["services"]), 1)
+            self.assertEqual(docker.call_count, 2)
+
+    def test_resume_requires_confirmation(self):
+        with self.assertRaises(ts.Refused):
+            self.call({"action": "resume", "id": "a" * 32})
+
+
+if __name__ == "__main__":
+    unittest.main()

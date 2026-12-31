@@ -37,13 +37,14 @@ def run(*args, check=True):
     return result
 
 
-def test_host(expected):
+def test_host(expected, forbidden):
     if os.geteuid() != 0:
         raise ValueError("Root erforderlich.")
     ip = str(ipaddress.IPv4Address(expected))
+    protected = str(ipaddress.IPv4Address(forbidden))
     data = json.loads(run("ip", "-j", "-4", "address").stdout)
     addresses = {a["local"] for item in data for a in item.get("addr_info", [])}
-    if ip not in addresses or "192.168.25.100" in addresses:
+    if ip == protected or ip not in addresses or protected in addresses:
         raise ValueError("Test-VM nicht eindeutig zugeordnet.")
 
 
@@ -242,10 +243,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("backup", "resume"))
     parser.add_argument("--expected-ip", required=True)
+    parser.add_argument("--forbidden-ip", required=True, help="Adresse des geschützten Produktionshosts")
     parser.add_argument("--recipients", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    test_host(args.expected_ip)
+    test_host(args.expected_ip, args.forbidden_ip)
     spec = importlib.util.spec_from_file_location("vault", Path(__file__).with_name("pki-snapshot-backup.py"))
     vault = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vault)

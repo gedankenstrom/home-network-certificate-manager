@@ -211,6 +211,8 @@ for unit in cert-manager-host-agent.service npm-token-refresh.service npm-token-
   cert-manager-pki-monitor.service cert-manager-pki-monitor.timer \
   cert-manager-pki-approval.socket cert-manager-pki-approval@.service \
   cert-manager-pki-setup.socket cert-manager-pki-setup@.service \
+  cert-manager-tailscale.socket cert-manager-tailscale@.service \
+  cert-manager-tailscale-reconcile.service cert-manager-tailscale-reconcile.timer \
   cert-manager-pki-wizard-backup.service cert-manager-pki-wizard-recovery.service \
   cert-manager-pki-migrate.service cert-manager-pki-recovery.service; do
   source="$INSTALL_DIR/systemd/$unit.example"
@@ -223,6 +225,8 @@ cat > /etc/systemd/system/cert-manager-host-agent.service.d/dashboard-state.conf
 ReadWritePaths=/var/lib/cert-manager/dashboard
 EOF
 systemctl daemon-reload
+systemctl enable --now cert-manager-tailscale.socket
+systemctl enable --now cert-manager-tailscale-reconcile.timer
 systemctl enable --now cert-manager-pki-setup.socket
 systemctl enable cert-manager-pki-wizard-recovery.service
 

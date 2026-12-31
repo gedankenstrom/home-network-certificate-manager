@@ -588,6 +588,7 @@ def main():
                     expect(page.get_by_text("Werkzeuge auf dem Signierrechner")).to_be_visible()
                     if os_name == "Linux":
                         page.reload()
+                        page.get_by_role("button", name="Gespeicherten Assistenten fortsetzen").click()
                         expect(page.get_by_text("Werkzeuge auf dem Signierrechner")).to_be_visible()
                         expect(page.locator(".ca-step-progress")).to_have_count(1)
                         expect(page.get_by_label("Betriebssystem")).to_have_count(0)
@@ -627,6 +628,11 @@ def main():
                 assert started.value.status == 503
                 expect(page.locator(".renewal-status")).to_contain_text("Verbindung wird wiederhergestellt", timeout=5000)
                 page.reload()
+                result_button = page.get_by_role("button", name="Gespeichertes Ergebnis ansehen")
+                result_text = page.get_by_text("Die Umstellung wurde abgeschlossen.", exact=False)
+                result_button.or_(result_text).wait_for(timeout=15000)
+                if result_button.is_visible():
+                    result_button.click()
                 expect(page.get_by_text("Die Umstellung wurde abgeschlossen.", exact=False)).to_be_visible(timeout=15000)
                 assert state["calls"].count(("POST", "/api/pki/execute")) == before + 1
                 page.get_by_role("button", name="Zurück zur Übersicht").click()
@@ -654,6 +660,7 @@ def main():
                 expect(page.get_by_text("Der Host prüft die Sicherung und bereitet den Plan vor.")).to_be_visible()
                 page.reload()
                 state["fail"] = None
+                page.get_by_role("button", name="Gespeicherten Assistenten fortsetzen").click()
                 expect(page.get_by_role("button", name="Erneuerung starten")).to_be_visible(timeout=20000)
                 expect(page.get_by_role("button", name="Erneuerung starten")).to_be_disabled()
                 page.get_by_label("Ich bestätige die angezeigten Auswirkungen").check()
@@ -686,6 +693,7 @@ def main():
                     expect(page.get_by_role("button", name="Anforderung vorbereiten")).to_be_disabled()
                     if purpose == "renew":
                         page.reload()
+                        page.get_by_role("button", name="Gespeicherten Assistenten fortsetzen").click()
                         expect(page.get_by_role("heading", name="Gesamte Infrastruktur erneuern")).to_be_visible()
                         expect(page.get_by_label("Wo möchtest du beginnen?")).to_be_visible()
                         assert sum(t.count("guide renew-root") for t in page.locator("pre").all_text_contents()) == 1

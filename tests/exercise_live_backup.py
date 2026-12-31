@@ -23,7 +23,8 @@ def load(name):
 
 def main():
     helper = load("pki-test-host-backup.py")
-    helper.test_host("192.168.25.68")
+    test_ip = os.environ["HNC_TEST_IP"]
+    helper.test_host(test_ip, os.environ["HNC_PROTECTED_IP"])
     job = load("pki-wizard-backup.py")
     _, sources = helper.inspect()
     helper.check_space(sources)
@@ -46,7 +47,7 @@ def main():
         while not stop.is_set():
             try:
                 result = subprocess.run(["curl", "-kfsS", "--max-time", "5", "--resolve",
-                    "cert-manager.home.arpa:443:192.168.25.68",
+                    "cert-manager.home.arpa:443:" + test_ip,
                     "https://cert-manager.home.arpa/health"], capture_output=True, timeout=7)
                 samples.append(result.returncode == 0 and json.loads(result.stdout).get("status") == "ok")
             except (OSError, ValueError, subprocess.SubprocessError):

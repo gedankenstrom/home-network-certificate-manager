@@ -13,6 +13,16 @@ spec.loader.exec_module(backup)
 
 
 class TestHostBackupTests(unittest.TestCase):
+    def test_test_host_must_exclude_protected_address(self):
+        addresses = [{"addr_info": [{"local": "10.77.0.2"}]}]
+        with patch.object(backup.os, "geteuid", return_value=0, create=True), \
+             patch.object(backup, "run", return_value=SimpleNamespace(stdout=json.dumps(addresses))):
+            backup.test_host("10.77.0.2", "10.77.0.3")
+            with self.assertRaises(ValueError):
+                backup.test_host("10.77.0.2", "10.77.0.2")
+            with self.assertRaises(ValueError):
+                backup.test_host("10.77.0.4", "10.77.0.3")
+
     def test_dashboard_pair_must_be_complete_and_unique(self):
         for pair in backup.MANAGER_PAIRS:
             with patch.object(backup, "run", return_value=SimpleNamespace(stdout="\n".join(pair))):

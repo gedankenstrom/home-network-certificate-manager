@@ -6,6 +6,8 @@ Der Home Network Certificate Manager verwaltet HTTPS-Zertifikate für private Ne
 
 ![Dashboard mit Übersicht der Dienstzertifikate, Vertrauensstelle und automatischen Erneuerung](docs/images/dashboard.png)
 
+*Beispielansicht des Dashboards.*
+
 ## Funktionen
 
 - Host-Zertifikate im Dashboard ausstellen, erneuern und entfernen
@@ -13,6 +15,7 @@ Der Home Network Certificate Manager verwaltet HTTPS-Zertifikate für private Ne
 - Fällige Zertifikate automatisch erneuern und bereitstellen
 - Verfügbarkeit, Zertifikatslaufzeiten und CA-Vertrauenskette prüfen
 - CA-Erneuerungen mit geprüfter Sicherung, ausdrücklicher Freigabe und Rückweg vorbereiten
+- Ausgewählte Webdienste optional über Tailscale privat mit Serve oder öffentlich mit Funnel bereitstellen
 
 ## Voraussetzungen
 
@@ -25,12 +28,12 @@ Der Installer kann die benötigten Dienste neu einrichten oder vorhandene anbind
 
 ## Installation
 
-Auf dem Debian-Host den gewünschten Release-Tag laden und den Installer starten. Der folgende Aufruf verwendet v0.7.2.
+Auf dem Debian-Host den gewünschten Release-Tag laden und den Installer starten. Der folgende Aufruf verwendet v0.8.0.
 
 ```bash
 sudo apt update
 sudo apt install -y git ca-certificates
-git clone --branch v0.7.2 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.8.0 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```
@@ -92,4 +95,10 @@ Bei Portainer stattdessen den veröffentlichten Image-Tag in `HNC_VERSION` setze
 
 ## Lizenz und Release
 
-Das Projekt steht unter der [MIT-Lizenz](LICENSE). Aktuelles stabiles Release ist [v0.7.2](https://github.com/gedankenstrom/home-network-certificate-manager/releases/tag/v0.7.2).
+Das Projekt steht unter der [MIT-Lizenz](LICENSE). Veröffentlichte Versionen findest du unter [Releases](https://github.com/gedankenstrom/home-network-certificate-manager/releases).
+
+## Optionales externes HTTPS
+
+Unter **Externes HTTPS** kannst du freigegebene Docker- oder Netzwerkdienste auswählen. Serve ist nur im Tailnet erreichbar. Funnel öffnet den Dienst für das Internet und verlangt eine gesonderte Bestätigung. Die lokale Zertifikatsverwaltung funktioniert unabhängig davon.
+
+Voraussetzungen sind ein Tailscale-Tailnet mit MagicDNS und HTTPS sowie freigegebene Ziele auf dem Host. Für automatisches Entfernen aus Tailscale ist ein gesonderter OAuth-Zugang nötig. Siehe [Einrichtung und Sicherheitsgrenzen](docs/tailscale-https.md).

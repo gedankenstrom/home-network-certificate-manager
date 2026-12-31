@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.8.0 – Vorgesehen
+
+- Optionale HTTPS-Freigaben über Tailscale Serve und Funnel mit getrennter Bestätigung für öffentlichen Zugriff.
+- Docker- und Netzwerkziele verwalten, Zuordnungen anzeigen und Freigaben gezielt entfernen.
+- Geschützte Host-Steuerung, Wiederanlaufprüfung und separate verschlüsselte Tailscale-Sicherung.
+
+Siehe [Release Notes](docs/release-notes-v0.8.0.md).
+
 ## v0.7.2 – Stabil
 
 - Der CA-Assistent setzt eine Ausführung nach dem Neuladen nur bei einem passenden, vom Host bestätigten Auftrag fort.
