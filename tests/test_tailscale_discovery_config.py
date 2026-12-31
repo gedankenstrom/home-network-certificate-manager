@@ -1,11 +1,14 @@
 import importlib.util
+import sys
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 spec = importlib.util.spec_from_file_location("discovery_config", Path(__file__).resolve().parents[1] / "bin/configure-tailscale-discovery.py")
 config = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(config)
+import tailscale_policy
 
 
 class DiscoveryConfigTests(unittest.TestCase):
@@ -31,6 +34,6 @@ class DiscoveryConfigTests(unittest.TestCase):
             config.updated_policy({"targets": []}, True)
 
     def test_relay_image_requires_unique_manager_backend(self):
-        with patch.object(config, "docker", side_effect=["id1 id2", "[]"]):
+        with patch.object(tailscale_policy, "docker", side_effect=["id1 id2", "[]"]):
             with self.assertRaises(ValueError):
                 config.relay_image()

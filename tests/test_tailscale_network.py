@@ -56,6 +56,31 @@ class NetworkPolicyTests(unittest.TestCase):
         with self.assertRaises(control.Refused):
             control.network_target(self.policy, "raspberry-pi", 8080)
 
+    def test_dashboard_private_networks_requires_host_opt_in(self):
+        target = {"name": "netpuls", "address": "192.168.25.111", "ports": [9301], "scheme": "http"}
+        with self.assertRaises(control.Refused):
+            control.validate_enrollment(self.policy, target)
+        policy = {**self.policy, "dashboard_private_network_targets": True}
+        self.assertEqual(control.validate_enrollment(policy, target)["ports"], [9301])
+        self.assertTrue(control.settings_view(policy, {})["dashboard_private_network_targets"])
+
+    def test_private_mode_still_rejects_unsafe_targets(self):
+        policy = {**self.policy, "dashboard_private_network_targets": True}
+        target = {"name": "device", "address": "192.168.1.42", "ports": [8080], "scheme": "https"}
+        for change in ({"address": "127.0.0.1"}, {"address": "169.254.169.254"},
+                       {"address": "8.8.8.8"}, {"address": "::1"}, {"ports": [0]},
+                       {"ports": [65536]}, {"scheme": "tcp"}, {"tls_name": "bad/name"}):
+            with self.subTest(change=change), self.assertRaises(control.Refused):
+                control.validate_enrollment(policy, {**target, **change})
+
+    def test_private_enrollment_is_rechecked_when_host_disables_it(self):
+        target = {"name": "netpuls", "address": "192.168.25.111", "ports": [9301], "scheme": "http"}
+        state = {"enrolled_targets": [target]}
+        enabled = control.effective_policy({"targets": [], "dashboard_private_network_targets": True}, state)
+        disabled = control.effective_policy({"targets": [], "dashboard_private_network_targets": False}, state)
+        self.assertEqual(len(enabled["network_targets"]), 1)
+        self.assertEqual(disabled["network_targets"], [])
+
     def test_backup_state_validation(self):
         id_ = "a" * 32
         spec = control.network_target(self.policy, "raspberry-pi", 8080)

@@ -1,5 +1,14 @@
 # Änderungsverlauf
 
+## v0.8.4 – Stabil
+
+- NPM-Proxy-Hosts als Ziel für externe HTTPS-Freigaben auswählen und Adresse, Port sowie Protokoll übernehmen.
+- Private IPv4-Netzwerkziele nach ausdrücklicher Host-Freigabe direkt im Dashboard eintragen.
+- Zertifikatsnamen als optionale Namensvorschläge anbieten.
+- Bestehende Host-Regeln und die gesonderte Bestätigung öffentlicher Freigaben bleiben erhalten.
+
+Siehe [Release Notes](docs/release-notes-v0.8.4.md).
+
 ## v0.8.3 – Stabil
 
 - Geführte Tailscale-OAuth-Verwaltung mit geschützter Eingabe und Prüfung ergänzen.

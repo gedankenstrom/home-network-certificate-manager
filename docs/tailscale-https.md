@@ -59,7 +59,28 @@ Für Netzwerkgeräte kann die Administration zusätzlich begrenzte Aufnahmeberei
 ]
 ```
 
-Diese Einträge werden der bestehenden JSON-Konfiguration hinzugefügt. Erst danach kann ein Administrator passende Geräte im Dashboard eintragen und entfernen. Die Aufnahme startet keine Freigabe. Es werden keine Netzwerkadressen oder Ports gescannt. Verwende möglichst einzelne Adressen und Ports. Insbesondere Verwaltungsoberflächen, Datenbanken und CA-Dienste dürfen nicht als Netzwerkziel freigegeben werden. Eingetragene Geräte werden mit der Tailscale-Zustandssicherung gesichert. Änderungen an den Host-Regeln gelten auch für bereits eingetragene Ziele bei weiteren Verwaltungsaktionen.
+Diese Einträge werden der bestehenden JSON-Konfiguration hinzugefügt. Danach kann ein Administrator passende Geräte im Dashboard eintragen und entfernen. Alternativ ist die freie Eingabe privater Ziele möglich. Die Aufnahme startet keine Freigabe. Es werden keine Netzwerkadressen oder Ports gescannt. Verwende möglichst einzelne Adressen und Ports. Insbesondere Verwaltungsoberflächen, Datenbanken und CA-Dienste dürfen nicht als Netzwerkziel freigegeben werden. Eingetragene Geräte werden mit der Tailscale-Zustandssicherung gesichert. Änderungen an den Host-Regeln gelten auch für bereits eingetragene Ziele bei weiteren Verwaltungsaktionen.
+
+Alternativ kann die Host-Administration die freie Eingabe privater IPv4-Ziele im Dashboard erlauben
+
+```bash
+sudo python3 /opt/cert-manager/bin/configure-tailscale-network.py --allow-private
+sudo python3 /opt/cert-manager/bin/configure-tailscale-network.py --status
+```
+
+Dann können Dashboard-Administratoren Adressen aus 10.0.0.0/8, 172.16.0.0/12 und 192.168.0.0/16 mit beliebigen HTTP(S)-Ports eintragen. Das umfasst auch interne Verwaltungsoberflächen. Prüfe jedes Ziel vor der Freigabe. Funnel erfordert weiterhin eine gesonderte Bestätigung. Es werden keine Dienste automatisch veröffentlicht.
+
+Beim Eintragen kann ein Name aus der vorhandenen Zertifikatsliste übernommen werden. IP-Adresse und Port müssen geprüft und angegeben werden, da sie nicht im Zertifikat stehen.
+
+Mit vorhandener NPM-Host-Konfiguration kann die Administration stattdessen lesende Zielvorschläge aktivieren
+
+```bash
+sudo python3 /opt/cert-manager/bin/configure-tailscale-network.py --enable-npm-suggestions
+```
+
+Die Auswahl übernimmt interne IPv4-Adresse, Port und Protokoll aus aktivierten NPM-Proxy-Hosts. Host-Regeln gelten weiterhin. DNS-Ziele und lokale Loopback-Adressen werden nicht vorgeschlagen. Die NPM-Zugangsdaten bleiben auf dem Host. Es wird keine Freigabe erstellt. Mit `--disable-npm-suggestions` lässt sich die Abfrage abschalten.
+
+Mit `--restricted --confirm` gelten wieder die hinterlegten Aufnahmebereiche. Dabei können Freigaben deaktiviert werden, deren Ziele nur im freien Modus erlaubt waren. Prüfe und sichere die benötigten Regeln vorher.
 
 Beim Update bestehender Installationen müssen die neuen Dateien und die beiden systemd-Einheiten installiert werden. Die Installation aktiviert nur den geschützten Steuerkanal, erstellt jedoch keine Tailscale-Knoten. Der Kanal kann mit `systemctl status cert-manager-tailscale.socket` geprüft werden.
 

@@ -123,7 +123,8 @@ def validate_enrollment(p, target):
         raise Refused("Genau ein Port ist erforderlich.")
     spec = network_target({"network_targets": [target]}, target["name"], ports[0])
     address = ipaddress.IPv4Address(spec["address"])
-    if not any(address in ipaddress.IPv4Network(rule["cidr"]) and spec["port"] in rule["ports"]
+    # network_target has already restricted addresses to RFC 1918 IPv4 and HTTP(S).
+    if p.get("dashboard_private_network_targets") is not True and not any(address in ipaddress.IPv4Network(rule["cidr"]) and spec["port"] in rule["ports"]
                and spec["scheme"] in rule["schemes"] for rule in enrollment_rules(p)):
         raise Refused("Adresse, Port oder Protokoll liegen außerhalb der Host-Freigabe.")
     return {"name": target["name"], "address": spec["address"], "ports": [spec["port"]],
@@ -162,6 +163,7 @@ def settings_view(p, state):
         oauth, oauth_valid = False, False
     return {"preferences": preferences(state), "oauth_configured": oauth, "oauth_valid": oauth_valid,
             "oauth_management_allowed": p.get("dashboard_oauth_management") is True,
+            "dashboard_private_network_targets": p.get("dashboard_private_network_targets") is True,
             "docker_discovery": p.get("docker_discovery") is True,
             "relay_configured": bool(re.fullmatch(r"sha256:[0-9a-f]{64}", str(p.get("relay_image", "")))),
             "network_enrollment": enrollment_rules(p),
@@ -662,6 +664,23 @@ def handle(req, snapshot=None):
         return overview_summary(state)
     p = effective_policy(policy(), state)
     services = state["services"]
+    if action == "npm_targets":
+        if not state["enabled"] or p.get("npm_proxy_suggestions") is not True:
+            raise Refused("NPM-Zielvorschläge sind auf dem Host nicht aktiviert.")
+        try:
+            from npm_proxy_targets import load
+            rows = load()
+            allowed = []
+            for row in rows:
+                try:
+                    validate_enrollment(p, {"name": "npm-suggestion", "address": row["address"],
+                        "ports": [row["port"]], "scheme": row["scheme"]})
+                    allowed.append(row)
+                except Refused:
+                    continue
+            return {"targets": allowed}
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            raise Refused("NPM-Ziele konnten nicht gelesen werden. Host-Konfiguration und NPM-Zugang prüfen.") from None
     if action == "settings":
         return settings_view(p, state)
     if action == "diagnostics":
@@ -698,6 +717,8 @@ def handle(req, snapshot=None):
             remote_delete_configured = False
         return {"enabled": state["enabled"], "image_ready": bool(inspect("image", IMAGE, True)),
                 "preferences": preferences(state),
+                "dashboard_private_network_targets": p.get("dashboard_private_network_targets") is True,
+                "npm_proxy_suggestions": p.get("npm_proxy_suggestions") is True,
                 "remote_delete_configured": remote_delete_configured,
                 "targets": p["targets"], "network_targets": networks,
                 "discovered_targets": discovered, "network_enrollment": enrollment_rules(p),
@@ -940,13 +961,13 @@ def main():
         if BASE.is_symlink() or BASE.stat().st_uid != 0 or BASE.stat().st_mode & 0o077:
             raise Refused("Unsicherer Zustandsordner.")
         with open(BASE / "lock", "a") as lock:
-            if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics"):
+            if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics", "npm_targets"):
                 fcntl.flock(lock, fcntl.LOCK_SH)
                 snapshot = secure_json(BASE / "state.json", {"enabled": False, "services": {}})
             else:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 result = handle(req)
-        if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics"):
+        if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics", "npm_targets"):
             result = handle(req, snapshot)
         if req.get("action") not in ("status", "summary", "settings", "diagnostics"):
             logging.warning("Tailscale action=%s result=ok", req.get("action") if req.get("action") in

@@ -3,7 +3,7 @@ import json
 import socket
 
 SOCKET = "/run/cert-manager-tailscale.sock"
-ACTIONS = {"status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target",
+ACTIONS = {"status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target", "npm_targets",
            "settings", "diagnostics", "save_preferences", "configure_oauth", "verify_oauth", "remove_oauth", "disconnect"}
 
 
