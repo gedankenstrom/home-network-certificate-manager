@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.8.7 – Stabil
+
+- Die Dienstauswahl für externe HTTPS-Freigaben auf lokale Netzwerkdienste und Nginx Proxy Manager vereinfachen.
+- Nur für Freigaben angelegte Netzwerkziele nach ihrer letzten Verwendung automatisch entfernen. Separat angelegte Ziele und ursprüngliche NPM-Hosts bleiben erhalten.
+- Die Tailscale-Anmeldung als deutlich erkennbare Schaltfläche gestalten.
+
+Siehe [Release Notes](docs/release-notes-v0.8.7.md).
+
 ## v0.8.6 – Stabil
 
 - Externes HTTPS an die zentralen Farben und Komponenten des Dashboards angleichen.
