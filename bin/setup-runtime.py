@@ -27,6 +27,7 @@ DNS_CREDENTIALS = ETC / "technitium-credentials"
 ACME_COMMIT = "b97f768379c96213161ff2f8d2ae8a67dbf0411b"
 sys.path.insert(0, str(INSTALL / "backend"))
 from domain_policy import allowed_domain, parse_zones, valid_name
+from secure_http import open_no_redirect, require_secure_service_url
 
 
 def read_values(path):
@@ -92,9 +93,10 @@ def usable(value):
 
 
 def dns_api(server, path, **params):
+    require_secure_service_url(server)
     request = urllib.request.Request(server.rstrip("/") + "/api/" + path,
                                      data=urllib.parse.urlencode(params).encode())
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with open_no_redirect(request, timeout=20, use_proxy=False) as response:
         result = json.load(response)
     if result.get("status") != "ok":
         raise RuntimeError("Technitium-API fehlgeschlagen: " + path)

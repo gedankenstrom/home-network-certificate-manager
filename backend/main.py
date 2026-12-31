@@ -9,6 +9,7 @@ import os
 import struct
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from urllib.parse import urlsplit
 import re
 import json
@@ -25,6 +26,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 import auth
+from secure_http import open_no_redirect
 import pki_lab_client
 import pki_backup_status
 
@@ -50,7 +52,7 @@ CA_HEALTH_PATH = os.environ.get("CA_HEALTH_PATH", "/health")
 ACME_DIRECTORY_PATH = os.environ.get("ACME_DIRECTORY_PATH", "/acme/acme/directory")
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", "5"))
 
-APP_VERSION = "0.8.8"
+APP_VERSION = "0.8.9"
 
 app = FastAPI(
     title="Home Network Certificate Manager",
@@ -535,7 +537,7 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
     )
     try:
         tls_context = ssl.create_default_context(cafile=str(HOST_AGENT_CA_FILE))
-        with urllib.request.urlopen(request, timeout=timeout, context=tls_context) as response:
+        with open_no_redirect(request, timeout=timeout, context=tls_context) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")
@@ -833,7 +835,7 @@ def wizard_backup_download():
             raise ValueError()
         request = urllib.request.Request(HOST_AGENT_URL + '/pki/wizard-backup-download',
                                          headers={'Authorization': 'Bearer ' + token})
-        response = urllib.request.urlopen(request, timeout=60,
+        response = open_no_redirect(request, timeout=60,
             context=ssl.create_default_context(cafile=str(HOST_AGENT_CA_FILE)))
     except (OSError, ValueError, urllib.error.URLError):
         raise HTTPException(status_code=503, detail='Sicherung ist nicht zum Download verfügbar.') from None
@@ -986,11 +988,41 @@ def https_required():
     return COOKIE_SECURE or (DASHBOARD_BOOTSTRAP and (DASHBOARD_STATE / "https-required").is_file())
 
 
+@lru_cache(maxsize=1)
+def frontend_addresses():
+    # Resolve the compose alias periodically, never a hostname supplied by the request.
+    try:
+        return frozenset(item[4][0] for item in socket.getaddrinfo(
+            "cert-manager-frontend", None, type=socket.SOCK_STREAM))
+    except OSError:
+        return frozenset()
+
+
+_frontend_resolved_at = 0.0
+
+
+def trusted_frontend(request):
+    global _frontend_resolved_at
+    now = time.monotonic()
+    if now - _frontend_resolved_at > 15:
+        frontend_addresses.cache_clear()
+        _frontend_resolved_at = now
+    return bool(request.client and request.client.host in frontend_addresses())
+
+
 def dashboard_https_request(request):
     target = urlsplit(DASHBOARD_URL)
     host = urlsplit("//" + request.headers.get("host", "")).hostname
-    return (target.scheme == "https" and bool(target.hostname) and host == target.hostname
-            and request.headers.get("x-forwarded-proto") == "https")
+    host_ok = not DASHBOARD_URL or (target.scheme == "https" and bool(target.hostname) and host == target.hostname)
+    return host_ok and (request.url.scheme == "https" or
+                        (trusted_frontend(request) and request.headers.get("x-forwarded-proto") == "https"))
+
+
+@app.get("/transport-check", include_in_schema=False)
+def transport_check(request: Request):
+    # Used by nginx during the explicitly enabled HTTP bootstrap only.
+    allowed = dashboard_https_request(request) or (DASHBOARD_BOOTSTRAP and not https_required())
+    return Response(status_code=204 if allowed else 403)
 
 
 def current_session(request):
@@ -1004,7 +1036,7 @@ def current_session(request):
 @app.middleware("http")
 async def protect_api(request: Request, call_next):
     path = request.url.path
-    if (DASHBOARD_BOOTSTRAP and (DASHBOARD_STATE / "https-required").is_file()
+    if (https_required()
             and (path == "/api" or path.startswith("/api/"))
             and not dashboard_https_request(request)):
         return JSONResponse({"detail": "Bitte die HTTPS-Adresse des Dashboards öffnen.",
@@ -1049,7 +1081,7 @@ def login(payload: LoginRequest, request: Request):
     sessions.logout(request.cookies.get(COOKIE_NAME, ""))
     response = JSONResponse({"username": payload.username, "csrf": csrf})
     response.set_cookie(COOKIE_NAME, token, max_age=auth.SESSION_SECONDS, path="/",
-                        secure=https_required() or request.headers.get("x-forwarded-proto") == "https",
+                        secure=https_required() or dashboard_https_request(request),
                         httponly=True, samesite="strict")
     return response
 

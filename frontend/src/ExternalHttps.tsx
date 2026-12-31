@@ -460,9 +460,9 @@ export function ExternalHttps({ certificates }: { certificates: { domain: string
             <button className="secondary-button external-danger" disabled={busy} onClick={() => {
               if (window.confirm(`HTTPS-Freigabe aus Tailscale und dem Manager entfernen? Die Freigabe endet dauerhaft.\n\n${removalExplanation(s)}`)) void act({ action: "remove", id: s.id, confirmed: true }, "Freigabe entfernt.");
             }}>Entfernen</button>
-            {!data.remote_delete_configured && <><button className="secondary-button" disabled={busy} onClick={() => {
+            {(!data.remote_delete_configured || ["NeedsLogin", "NoState", "Stopped", "Missing"].includes(s.status)) && <><button className="secondary-button" disabled={busy} onClick={() => {
               if (window.confirm(`Freigabe nur im Manager entfernen? Der Tailscale-Eintrag muss gegebenenfalls manuell gelöscht werden.\n\n${removalExplanation(s)}`)) void act({ action: "remove", id: s.id, confirmed: true, local_only: true }, "Lokal entfernt.");
-            }}>Nur lokal entfernen</button><p>Automatisches Löschen erfordert einen OAuth-Zugang auf dem Host.</p></>}
+            }}>Nur lokal entfernen</button><p>Ein möglicher Tailscale-Eintrag muss anschließend geprüft und gegebenenfalls manuell entfernt werden.</p></>}
             {publicId === s.id && <div className="external-warning" role="alert">
               <strong><AlertTriangle size={17} /> Öffentliche Freigabe</strong>
               <p>Jeder im Internet kann diesen Dienst erreichen. HTTPS ersetzt keine Anmeldung am Dienst.</p>

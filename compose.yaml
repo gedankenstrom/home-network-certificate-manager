@@ -51,6 +51,10 @@ services:
     build:
       context: ./frontend
     restart: unless-stopped
+    environment:
+      NPM_HOST: ${NPM_HOST:-nginx-proxy-manager}
+      HNC_TRUSTED_PROXY_CIDRS: ${HNC_TRUSTED_PROXY_CIDRS:-}
+      DASHBOARD_HTTP_BOOTSTRAP: ${DASHBOARD_HTTP_BOOTSTRAP:-false}
     depends_on:
       - backend
     volumes:

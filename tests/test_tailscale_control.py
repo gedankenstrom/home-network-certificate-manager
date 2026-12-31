@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +32,11 @@ class TailscaleControlTests(unittest.TestCase):
         self.assertEqual(docker.call_count, 2)
 
     def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = patch.object(ts, "BASE", Path(temporary.name))
+        base.start()
+        self.addCleanup(base.stop)
         self.state = {"enabled": True, "services": {
             "a" * 32: {"id": "a" * 32, "name": "paperless", "container": "paperless",
                        "container_id": "b" * 64, "port": 8000, "mode": "off"}}}
@@ -85,8 +91,12 @@ class TailscaleControlTests(unittest.TestCase):
         request = dict(action="save_preferences", default_mode="funnel", name_prefix="home-", confirmed=True)
         with self.assertRaises(ts.Refused):
             self.call(request)
-        self.call(dict(request, public_confirmed=True))
-        self.assertEqual(ts.preferences(self.state), {"default_mode": "funnel", "name_prefix": "home-"})
+        with self.assertRaises(ts.Refused):
+            self.call(dict(request, public_confirmed=True))
+        self.state["preferences"] = {"default_mode": "funnel", "name_prefix": "home-"}
+        self.assertEqual(ts.preferences(self.state), {"default_mode": "serve", "name_prefix": "home-"})
+        self.call(dict(request, default_mode="serve"))
+        self.assertEqual(ts.preferences(self.state), {"default_mode": "serve", "name_prefix": "home-"})
         self.assertFalse(self.state["enabled"])
 
     def test_preferences_reject_invalid_values_without_saving(self):
@@ -172,6 +182,7 @@ class TailscaleControlTests(unittest.TestCase):
         self.assertEqual(len(calls), 5)
         self.assertEqual(calls[0][:3], ("network", "create", "--internal"))
         self.assertIn("TS_HOSTNAME=paperless", calls[2])
+        self.assertIn("TS_BOOT_TIMEOUT=10m", calls[2])
         self.assertIn("--log-driver", calls[2])
         self.assertIn("container:hncm-ts-" + "a" * 32, calls[4])
         self.assertEqual(calls[4][-1], "8000")

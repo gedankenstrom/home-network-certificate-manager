@@ -87,9 +87,9 @@ Beim Update bestehender Installationen müssen die neuen Dateien und die beiden 
 ## Verwendung
 
 Das Zahnrad in der Tailscale-Übersicht öffnet die Einstellungen. Dort lassen
-sich ein Namenspräfix und die bevorzugte Freigabeart für neue Dienste hinterlegen.
-Die Vorgaben ändern keine bestehenden Knoten. Funnel wird weiterhin für jede
-Freigabe einzeln bestätigt. Die Diagnose prüft Docker, das lokale Image,
+sich ein Namenspräfix hinterlegen. Neue Freigaben bevorzugen privates Serve.
+Bestehende Knoten und öffentliche Freigaben bleiben unverändert. Funnel wird
+für jede Freigabe einzeln bestätigt. Die Diagnose prüft Docker, das lokale Image,
 die hinterlegte Konfiguration und den Status verwalteter Knoten.
 
 Netzwerkbereiche, Ports, Docker-Erkennung und OAuth bleiben in der geschützten

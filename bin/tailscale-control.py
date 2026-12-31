@@ -181,7 +181,8 @@ def preferences(state):
     p = state.get("preferences") or {}
     if not isinstance(p, dict):
         p = {}
-    return {"default_mode": p.get("default_mode") if p.get("default_mode") in ("serve", "funnel") else "serve",
+    # Existing public shares remain untouched. New actions always favor private Serve.
+    return {"default_mode": "serve",
             "name_prefix": p.get("name_prefix") if valid_prefix(p.get("name_prefix")) else ""}
 
 
@@ -682,7 +683,7 @@ def start_containers(r, image, node_image):
     network = r.get("kind") == "network"
     docker("run", "-d", "--pull=never", "--name", node, "--label", label,
            "--restart", "unless-stopped", "--log-driver", "none", "--cap-drop", "ALL",
-           "-e", "TS_USERSPACE=true", "-e", "TS_AUTH_ONCE=true",
+           "-e", "TS_USERSPACE=true", "-e", "TS_AUTH_ONCE=true", "-e", "TS_BOOT_TIMEOUT=10m",
            "-e", "TS_HOSTNAME=" + r["name"], "-e", "TS_STATE_DIR=/var/lib/tailscale",
            "--mount", "type=bind,src=" + str(folder) + ",dst=/var/lib/tailscale", node_image)
     if not network:
@@ -744,10 +745,8 @@ def handle(req, snapshot=None):
         return diagnostics(state, p)
     if action == "save_preferences":
         mode, prefix = req.get("default_mode"), req.get("name_prefix")
-        if req.get("confirmed") is not True or mode not in ("serve", "funnel") or not valid_prefix(prefix):
+        if req.get("confirmed") is not True or mode != "serve" or not valid_prefix(prefix):
             raise Refused("Ungültige Einstellungen oder Bestätigung fehlt.")
-        if mode == "funnel" and preferences(state)["default_mode"] != "funnel" and req.get("public_confirmed") is not True:
-            raise Refused("Die öffentliche Vorgabe muss gesondert bestätigt werden.")
         state["preferences"] = {"default_mode": mode, "name_prefix": prefix}
         save(statepath, state)
         return {"ok": True}
@@ -983,6 +982,8 @@ def handle(req, snapshot=None):
                 remove_remote(r)
                 r["remote_deleted"] = True
                 save(statepath, state)
+            else:
+                raise Refused("Tailscale-Geräteidentität nicht bestätigt. Anmeldung abschließen oder ausdrücklich nur lokal entfernen. Ein möglicher Tailscale-Eintrag muss dann manuell geprüft werden.")
         cleanup(r)
         # Keep identity data protected until removal explicitly requested.
         import shutil

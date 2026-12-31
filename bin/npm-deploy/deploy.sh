@@ -46,12 +46,11 @@ fi
 
 TOKEN=$(<"$TOKEN_FILE")
 trap 'unset TOKEN; rm -f -- "${TMP_CERT:-}"' EXIT
-AUTH=(-H "Authorization: Bearer ${TOKEN}")
+source "$SCRIPT_DIR/secure-curl.sh"
 
 echo "Importiere Zertifikat ${CERT_ID}..."
-RESPONSE=$(curl --fail-with-body -sS -X POST \
+RESPONSE=$(npm_curl --fail-with-body -sS -X POST \
     "${NPM_URL}/api/nginx/certificates/${CERT_ID}/upload" \
-    "${AUTH[@]}" \
     -F "certificate=@${CERT}" \
     -F "certificate_key=@${KEY}" \
     -F "intermediate_certificate=@${INTERMEDIATE}")
@@ -62,8 +61,8 @@ echo "$RESPONSE" | jq -e \
 
 echo "Zertifikat erfolgreich importiert."
 
-HOSTS=$(curl --fail-with-body -sS \
-    "${NPM_URL}/api/nginx/proxy-hosts" "${AUTH[@]}")
+HOSTS=$(npm_curl --fail-with-body -sS \
+    "${NPM_URL}/api/nginx/proxy-hosts")
 
 HOST_ID=$(jq -er --arg domain "$DOMAIN" '
     [.[] | select(.domain_names | index($domain))]
@@ -71,8 +70,8 @@ HOST_ID=$(jq -er --arg domain "$DOMAIN" '
       else error("Domain nicht eindeutig gefunden") end
 ' <<< "$HOSTS")
 
-HOST=$(curl --fail-with-body -sS \
-    "${NPM_URL}/api/nginx/proxy-hosts/${HOST_ID}" "${AUTH[@]}")
+HOST=$(npm_curl --fail-with-body -sS \
+    "${NPM_URL}/api/nginx/proxy-hosts/${HOST_ID}")
 
 CONFIG=$(jq -c --argjson cert_id "$CERT_ID" '{
     domain_names,
@@ -94,9 +93,8 @@ CONFIG=$(jq -c --argjson cert_id "$CERT_ID" '{
     trust_forwarded_proto
 }' <<< "$HOST")
 
-UPDATED=$(curl --fail-with-body -sS -X PUT \
+UPDATED=$(npm_curl --fail-with-body -sS -X PUT \
     "${NPM_URL}/api/nginx/proxy-hosts/${HOST_ID}" \
-    "${AUTH[@]}" \
     -H "Content-Type: application/json" \
     --data "$CONFIG")
 

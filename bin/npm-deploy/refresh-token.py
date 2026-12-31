@@ -5,7 +5,11 @@ import os
 import tempfile
 import urllib.request
 import urllib.error
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from secure_http import open_no_redirect, require_secure_service_url
 
 BASE_URL = os.environ.get("NPM_API_BASE_URL", "http://127.0.0.1:81/api").rstrip("/")
 
@@ -33,6 +37,7 @@ def load_credentials():
 
 
 def api_request(path, method="GET", token=None, payload=None):
+    require_secure_service_url(BASE_URL)
     headers = {"Accept": "application/json"}
 
     if token:
@@ -51,7 +56,7 @@ def api_request(path, method="GET", token=None, payload=None):
         method=method
     )
 
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with open_no_redirect(request, timeout=15, use_proxy=False) as response:
         return json.loads(response.read())
 
 

@@ -263,17 +263,21 @@ if [[ -r "$NPM_ENV_FILE" ]]; then
   if check_file "$npm_token_file" "NPM-API-Token"; then
     check_secret_mode "$npm_token_file"
     check_service_readable "$npm_token_file"
-    npm_token="$(cat "$npm_token_file")"
-    status="$(curl --noproxy '*' --silent --show-error --output /dev/null \
-      --write-out '%{http_code}' --max-time 10 \
-      -H "Authorization: Bearer $npm_token" \
-      "$npm_url/api/nginx/certificates" 2>/dev/null || true)"
+    TOKEN="$(cat "$npm_token_file")"
+    NPM_URL="$npm_url"
+    if source "$PROJECT_DIR/bin/npm-deploy/secure-curl.sh"; then
+      status="$(npm_curl --noproxy '*' --silent --show-error --output /dev/null \
+        --write-out '%{http_code}' --max-time 10 \
+        "$npm_url/api/nginx/certificates" 2>/dev/null || true)"
+    else
+      status=000
+    fi
     if [[ "$status" == 200 ]]; then
       ok "NPM-API erreichbar und Token gültig"
     else
       fail "NPM-API/Token-Prüfung fehlgeschlagen (HTTP ${status:-000})."
     fi
-    unset npm_token
+    unset TOKEN
   else
     warn "Noch kein NPM-API-Token; zuerst npm-token-refresh.service ausführen."
   fi

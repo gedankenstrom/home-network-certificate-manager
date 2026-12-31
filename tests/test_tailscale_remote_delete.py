@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,11 @@ spec.loader.exec_module(ts)
 
 class RemoteDeleteTests(unittest.TestCase):
     def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = patch.object(ts, "BASE", Path(temporary.name))
+        base.start()
+        self.addCleanup(base.stop)
         self.record = {"id": "a" * 32, "name": "paperless", "node_id": "n123ABC"}
         self.config = {"client_id": "client", "client_secret": "secret", "tailnet": "-"}
         self.node = {"node_id": "n123ABC", "dns": "paperless.example.ts.net", "backend": "Running"}
@@ -67,6 +73,18 @@ class RemoteDeleteTests(unittest.TestCase):
                                 "confirmed": True, "local_only": True})
             self.assertEqual(result, {"ok": True})
             remote.assert_not_called()
+
+    def test_unconfirmed_identity_is_not_silently_removed(self):
+        state = {"enabled": True, "services": {self.record["id"]: {"id": self.record["id"], "name": "paperless"}}}
+        with patch.object(ts, "secure_json", return_value=state), \
+             patch.object(ts, "policy", return_value={"targets": []}), \
+             patch.object(ts, "node_status", return_value={"backend": "NeedsLogin"}), \
+             patch.object(ts, "cleanup") as cleanup, patch.object(ts, "remove_remote") as remote:
+            with self.assertRaises(ts.Refused):
+                ts.handle({"action": "remove", "id": self.record["id"], "confirmed": True})
+            cleanup.assert_not_called()
+            remote.assert_not_called()
+            self.assertIn(self.record["id"], state["services"])
 
 
 if __name__ == "__main__":

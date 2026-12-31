@@ -62,9 +62,9 @@ jobs:
           }
           trap cleanup EXIT
           docker network create hnc-test
-          docker run -d --name hnc-test-backend --network hnc-test \
+          docker run -d --name hnc-test-backend --network hnc-test -e AUTH_COOKIE_SECURE=false -e DASHBOARD_HTTP_BOOTSTRAP=true \
             --network-alias backend hnc-test-backend
-          docker run -d --name hnc-test-frontend --network hnc-test \
+          docker run -d --name hnc-test-frontend --network hnc-test -e DASHBOARD_HTTP_BOOTSTRAP=true \
             -v "$PWD/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro" hnc-test-frontend
           for attempt in {1..30}; do
             if docker exec hnc-test-frontend wget -qO- http://127.0.0.1/health; then

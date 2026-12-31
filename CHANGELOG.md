@@ -1,5 +1,14 @@
 # Änderungsverlauf
 
+## v0.8.9 – Sicherheitsupdate
+
+- HTTPS-Vertrauensgrenze für Dashboard und Reverse-Proxy absichern.
+- Weiterleitungen und Zugangsdaten bei Host- und Dienstaufrufen absichern.
+- Neue Tailscale-Freigaben standardmäßig privat halten und die Anmeldung robuster gestalten.
+- Löschung bei ungeklärter Tailscale-Geräteidentität absichern.
+
+Siehe [Release Notes](docs/release-notes-v0.8.9.md).
+
 ## v0.8.8 – Stabil
 
 - Tailscale-Container auf die geprüfte Version 1.106.6 mit festem Image-Digest umstellen.

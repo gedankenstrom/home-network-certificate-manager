@@ -27,9 +27,9 @@ NPM_ENV = ETC / "npm-deploy.env"
 ROOT_CA = ETC / "ca/root_ca.crt"
 sys.path.insert(0, str(INSTALL / "backend"))
 from domain_policy import allowed_domain, parse_zones, valid_name
+from secure_http import open_no_redirect, require_secure_service_url
 from lan_network import detect_ipv4
 
-HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def values(path):
@@ -63,6 +63,8 @@ def save_proxy_id(proxy_id):
 
 
 def request_json(url, payload=None, token=None, form=False, method=None):
+    if token or form:
+        require_secure_service_url(url)
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -76,7 +78,7 @@ def request_json(url, payload=None, token=None, form=False, method=None):
             headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with HTTP.open(req, timeout=30) as response:
+        with open_no_redirect(req, timeout=30, use_proxy=False) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise RuntimeError(f"API antwortet mit HTTP {error.code}.") from None

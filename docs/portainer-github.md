@@ -64,6 +64,23 @@ Bei bestehenden Diensten ist nur die beim Setup hinterlegte Anmeldung verfügbar
 **HTTPS ist erforderlich.** `AUTH_COOKIE_SECURE=true` bleibt für Produktion
 aktiv. `false` ist nur für eine lokale, per SSH getunnelte Testinstanz vorgesehen.
 
+Das Frontend vertraut dem HTTPS-Header nur vom konfigurierten Reverse-Proxy.
+Standardmäßig wird dessen IPv4-Adresse beim Start aus `NPM_HOST` ermittelt.
+Wird der Proxy mit einer neuen Adresse erstellt, starte das Frontend neu.
+Bei einem anderen Proxy oder einer abweichenden Quelladresse kann
+`HNC_TRUSTED_PROXY_CIDRS` im Portainer-Stack auf die konkreten IPv4-Adressen
+oder engen CIDR-Bereiche des Proxys gesetzt werden, durch Kommas getrennt.
+Keine pauschalen Docker- oder LAN-Netze eintragen. Direkte HTTP-Zugriffe werden
+außerhalb der ausdrücklich aktivierten Ersteinrichtung abgewiesen.
+Frontend-Image, Backend-Image und die eingebundene `nginx.conf` gemeinsam aktualisieren.
+
+NPM- und Technitium-Zugangsdaten werden nur über HTTPS oder lokale
+Loopback-Adressen übertragen. Für entfernte Dienste mit privater CA muss deren
+Zertifikat auf dem Host vertrauenswürdig sein. Eine ausdrücklich gesetzte
+Host-Umgebungsvariable `HNC_ALLOW_INSECURE_SERVICE_HTTP=1` erlaubt als
+Ausnahme unverschlüsseltes HTTP und sollte nur in einem vertrauenswürdigen
+Netz verwendet werden.
+
 ## Git-Stack anlegen
 
 In Portainer unter **Stacks → Add stack → Git repository** eintragen
@@ -95,6 +112,7 @@ anpassen. Keine Token-Werte eintragen, nur die Dateipfade.
 | `CA_DOCKER_HOST`, `CA_PORT` | Erreichbarer CA-Dienstname und Port |
 | `CA_ROOT_CERT_FILE`, `CA_INTERMEDIATE_CERT_FILE` | Namen der öffentlichen CA-Zertifikate |
 | `NPM_HOST`, `NPM_PORT` | NPM-Dienstname und interner Port |
+| `HNC_TRUSTED_PROXY_CIDRS` | Optional genaue IPv4-Adressen oder CIDR-Bereiche vertrauenswürdiger Reverse-Proxys |
 | `DNS_HOST`, `DNS_PORT`, `DNS_WEB_PORT` | Technitium-Dienstname und interne Ports |
 | `CERT_EXPORT_DIR`, `CA_CERT_DIR` | Hostverzeichnisse für Zertifikate und öffentliche CA-Dateien |
 | `HOST_AGENT_TOKEN_FILE`, `AUTH_DIR` | Hostpfade zum internen Agent-Token und zum Benutzerverzeichnis |

@@ -31,9 +31,7 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [publicConsent, setPublicConsent] = useState(false);
   const prefixValid = draft.name_prefix === "" || /^[a-z][a-z0-9-]{0,18}-$/.test(draft.name_prefix);
-  const publicChange = draft.default_mode === "funnel" && view?.preferences.default_mode !== "funnel";
   const changed = !!view && (draft.default_mode !== view.preferences.default_mode || draft.name_prefix !== view.preferences.name_prefix);
   useEffect(() => {
     dialog.current?.showModal();
@@ -46,7 +44,7 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
   async function save() {
     setBusy(true); setError("");
     try {
-      await tailscaleAction("save_preferences", { ...draft, confirmed: true, public_confirmed: publicConsent });
+      await tailscaleAction("save_preferences", { ...draft, default_mode: "serve", confirmed: true });
       saved(draft); close();
     } catch (e) { setError(e instanceof Error ? e.message : "Speichern fehlgeschlagen."); }
     finally { setBusy(false); }
@@ -88,15 +86,8 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
       {view && <>
         <section>
           <h3>Neue Freigaben</h3>
-          <label>Bevorzugte Freigabeart
-            <select value={draft.default_mode} onChange={e => { setDraft({ ...draft, default_mode: e.target.value as "serve" | "funnel" }); setPublicConsent(false); }}>
-              <option value="serve">Privat · Tailscale Serve</option>
-              <option value="funnel">Öffentlich · Tailscale Funnel</option>
-            </select>
-          </label>
-          <p>Die Vorgabe hebt die passende Aktion hervor. Öffentliche Freigaben brauchen immer eine eigene Bestätigung.</p>
-          {publicChange && <label className="ts-consent"><input type="checkbox" checked={publicConsent} onChange={e => setPublicConsent(e.target.checked)} />
-            Ich möchte öffentliche Freigaben als bevorzugte Option anzeigen.</label>}
+          <div className="ts-settings-line"><span>Standardmodus</span><strong>Privat · Tailscale Serve</strong></div>
+          <p>Öffentliche Freigaben über Funnel müssen einzeln bestätigt werden.</p>
           <label>Präfix für Knotennamen
             <input value={draft.name_prefix} maxLength={20} placeholder="Optional, z. B. home-" onChange={e => setDraft({ ...draft, name_prefix: e.target.value })} aria-invalid={!prefixValid} />
           </label>
@@ -146,7 +137,7 @@ export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: 
     </div>
     <div className="ts-settings-footer">
       <button className="secondary-button" disabled={busy} onClick={close}>Schließen</button>
-      <button className="primary-button" disabled={busy || !changed || !prefixValid || !!publicChange && !publicConsent} onClick={() => void save()}>Speichern</button>
+      <button className="primary-button" disabled={busy || !changed || !prefixValid} onClick={() => void save()}>Speichern</button>
     </div>
   </dialog>;
 }

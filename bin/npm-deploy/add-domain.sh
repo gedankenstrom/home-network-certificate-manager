@@ -45,12 +45,12 @@ done
 
 TOKEN=$(<"$TOKEN_FILE")
 trap 'unset TOKEN' EXIT
-AUTH=(-H "Authorization: Bearer ${TOKEN}")
+source "$SCRIPT_DIR/secure-curl.sh"
 
 echo "Suche Proxy-Host für ${DOMAIN}..."
 
-HOSTS=$(curl --fail-with-body -sS \
-    "${NPM_URL}/api/nginx/proxy-hosts" "${AUTH[@]}")
+HOSTS=$(npm_curl --fail-with-body -sS \
+    "${NPM_URL}/api/nginx/proxy-hosts")
 
 HOST_COUNT=$(jq --arg d "$DOMAIN" \
     '[.[] | select(.domain_names | index($d))] | length' <<< "$HOSTS")
@@ -88,8 +88,8 @@ fi
 
 echo "Prüfe NPM-Zertifikatseintrag..."
 
-CERTS=$(curl --fail-with-body -sS \
-    "${NPM_URL}/api/nginx/certificates" "${AUTH[@]}")
+CERTS=$(npm_curl --fail-with-body -sS \
+    "${NPM_URL}/api/nginx/certificates")
 
 CERT_COUNT=$(jq --arg d "$DOMAIN" \
     '[.[] | select(.provider == "other" and
@@ -104,9 +104,8 @@ if [[ "$CERT_COUNT" == "1" ]]; then
 elif [[ "$CERT_COUNT" == "0" ]]; then
     echo "Erstelle neuen NPM-Zertifikatseintrag..."
 
-    CREATED=$(curl --fail-with-body -sS -X POST \
+    CREATED=$(npm_curl --fail-with-body -sS -X POST \
         "${NPM_URL}/api/nginx/certificates" \
-        "${AUTH[@]}" \
         -H "Content-Type: application/json" \
         --data "$(jq -n --arg d "$DOMAIN" '{
             provider: "other",
@@ -142,9 +141,8 @@ UPDATE_PAYLOAD=$(jq -n --argjson id "$CERT_ID" '{
     ssl_forced: true
 }')
 
-UPDATED_HOST=$(curl --fail-with-body -sS -X PUT \
+UPDATED_HOST=$(npm_curl --fail-with-body -sS -X PUT \
     "${NPM_URL}/api/nginx/proxy-hosts/${HOST_ID}" \
-    "${AUTH[@]}" \
     -H "Content-Type: application/json" \
     --data-binary "$UPDATE_PAYLOAD")
 

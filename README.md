@@ -34,7 +34,7 @@ Auf dem Debian-Host den Release laden und den Installer starten.
 ```bash
 sudo apt update
 sudo apt install -y git ca-certificates
-git clone --branch v0.8.8 https://github.com/gedankenstrom/home-network-certificate-manager.git
+git clone --branch v0.8.9 https://github.com/gedankenstrom/home-network-certificate-manager.git
 cd home-network-certificate-manager
 sudo ./bin/install-debian.sh
 ```

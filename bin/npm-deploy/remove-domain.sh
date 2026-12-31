@@ -37,10 +37,10 @@ command -v jq >/dev/null || fail "jq fehlt."
 
 TOKEN="$(<"$TOKEN_FILE")"
 [[ -n "$TOKEN" ]] || fail "NPM-API-Token ist leer."
-AUTH=(-H "Authorization: Bearer $TOKEN")
+source "$SCRIPT_DIR/secure-curl.sh"
 
 api_get() {
-  curl -fsS "${AUTH[@]}" "$NPM_URL$1"
+  npm_curl -fsS "$NPM_URL$1"
 }
 
 echo "Prüfe Zertifikat für $DOMAIN in Nginx Proxy Manager..."
@@ -113,8 +113,7 @@ if [[ -n "$HOST_IDS" ]]; then
       enabled,
       trust_forwarded_proto
     }' <<<"$HOST")"
-    UPDATED_HOST="$(curl -fsS -X PUT \
-      "${AUTH[@]}" \
+    UPDATED_HOST="$(npm_curl -fsS -X PUT \
       -H "Content-Type: application/json" \
       --data-binary "$CONFIG" \
       "$NPM_URL/api/nginx/proxy-hosts/$HOST_ID")" \
@@ -133,7 +132,7 @@ if [[ -d "$ACME_DIR" ]]; then
 fi
 
 echo "Lösche NPM-Zertifikat $CERT_ID..."
-DELETE_RESULT="$(curl -fsS -X DELETE "${AUTH[@]}" "$NPM_URL/api/nginx/certificates/$CERT_ID")" \
+DELETE_RESULT="$(npm_curl -fsS -X DELETE "$NPM_URL/api/nginx/certificates/$CERT_ID")" \
   || fail "NPM-Löschung fehlgeschlagen. ACME ist bereits ausgetragen; Dateien wurden vorsichtshalber behalten."
 [[ "$DELETE_RESULT" == "true" ]] || fail "NPM hat die Löschung nicht bestätigt (Antwort: $DELETE_RESULT). Dateien wurden behalten."
 
