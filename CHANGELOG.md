@@ -1,5 +1,13 @@
 # Änderungsverlauf
 
+## v0.8.2 – Stabil
+
+- Tailscale-Einstellungen direkt aus der HTTPS-Übersicht öffnen.
+- Namenspräfix und bevorzugte Freigabeart für neue Dienste hinterlegen.
+- Geschützte Host-Regeln einsehen und Docker sowie Tailscale-Knoten diagnostizieren.
+
+Siehe [Release Notes](docs/release-notes-v0.8.2.md).
+
 ## v0.8.1 – Stabil
 
 - Kompakte Übersicht für externes HTTPS im Hauptdashboard mit Freigabe- und Verbindungsstatus.
