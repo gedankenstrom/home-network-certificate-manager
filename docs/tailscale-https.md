@@ -56,6 +56,17 @@ Beim Update bestehender Installationen müssen die neuen Dateien und die beiden 
 
 ## Verwendung
 
+Das Zahnrad in der Tailscale-Übersicht öffnet die Einstellungen. Dort lassen
+sich ein Namenspräfix und die bevorzugte Freigabeart für neue Dienste hinterlegen.
+Die Vorgaben ändern keine bestehenden Knoten. Funnel wird weiterhin für jede
+Freigabe einzeln bestätigt. Die Diagnose prüft Docker, das lokale Image,
+die hinterlegte Konfiguration und den Status verwalteter Knoten.
+
+Netzwerkbereiche, Ports, Docker-Erkennung und OAuth bleiben in der geschützten
+Host-Konfiguration. Der Dialog zeigt die verfügbaren Regeln und den
+Einrichtungsstatus ohne Zugangsdaten. Die Neustartregel wird durch Docker
+verwaltet. Der Host-Timer prüft regelmäßig die Relay-Verbindung und Zielregeln.
+
 1. Im Dashboard **Externes HTTPS** öffnen und die Integration aktivieren.
 2. Das festgelegte Tailscale-Image bei Bedarf herunterladen. Hierfür ist Internetzugang nötig.
 3. Ein freigegebenes Ziel auswählen und einen eindeutigen Gerätenamen vergeben.

@@ -89,6 +89,17 @@ def main():
                 state["logged_in"] = False; reply({}); return
             if not state["logged_in"]:
                 reply({}, 401); return
+            if path == "/api/tailscale/action":
+                payload = request.post_data_json
+                prefs = state.get("ts_preferences", dict(default_mode="serve", name_prefix=""))
+                if payload["action"] == "settings":
+                    reply(dict(preferences=prefs, oauth_configured=False, oauth_valid=True,
+                               docker_discovery=False, relay_configured=True, target_count=0, network_enrollment=[])); return
+                if payload["action"] == "save_preferences":
+                    state["ts_preferences"] = {k: payload[k] for k in ("default_mode", "name_prefix")}
+                    reply(dict(ok=True)); return
+                if payload["action"] == "diagnostics":
+                    reply(dict(checks=[dict(name="Docker", status="ok", detail="Docker ist erreichbar.")])); return
             if path in ("/api/ca/root-certificate", "/api/ca/intermediate-certificate"):
                 role = "root" if "root-certificate" in path else "intermediate"
                 if state["bad_download"]:
@@ -172,7 +183,8 @@ def main():
                 "/api": dict(status="ok", name="Certificate Manager"),
                 "/api/tailscale/summary": state.get("external_summary", dict(enabled=False, total=0,
                     active=0, inactive=0, serve=0, funnel=0, issues=0)),
-                "/api/tailscale/status": dict(enabled=False, image_ready=False, targets=[], services=[]),
+                "/api/tailscale/status": dict(enabled=False, image_ready=False, targets=[], services=[],
+                    preferences=state.get("ts_preferences", dict(default_mode="serve", name_prefix=""))),
                 "/api/certificates": counts, "/api/ca": ca, "/api/infrastructure": infra,
                 "/api/domain-policy": dict(zones=["home.arpa"]),
                 "/api/service-links": dict(links=[dict(name="Technitium DNS", url="/test-service/dns"),
@@ -427,6 +439,23 @@ def main():
                 page.set_viewport_size(viewport)
                 page.emulate_media(color_scheme="no-preference")
                 passed("HTTPS-Übersicht, Status, Fehler und mobile Darstellung")
+                card.click()
+                page.get_by_role("button", name="Tailscale-Einstellungen").click()
+                dialog = page.get_by_role("dialog", name="Tailscale-Einstellungen")
+                expect(dialog).to_be_visible()
+                dialog.get_by_label("Bevorzugte Freigabeart").select_option("funnel")
+                dialog.get_by_label("Präfix für Knotennamen").fill("home-")
+                expect(dialog.get_by_role("button", name="Speichern")).to_be_disabled()
+                dialog.get_by_label("Ich möchte öffentliche Freigaben als bevorzugte Option anzeigen.").check()
+                dialog.get_by_text("Erweiterte Host-Einstellungen").click()
+                expect(dialog.get_by_text("Keine Aufnahmebereiche hinterlegt.")).to_be_visible()
+                dialog.get_by_role("button", name="Prüfen").click()
+                expect(dialog.get_by_text("Docker ist erreichbar.", exact=False)).to_be_visible()
+                dialog.get_by_role("button", name="Speichern").click()
+                expect(dialog).not_to_be_visible()
+                assert state["ts_preferences"] == dict(default_mode="funnel", name_prefix="home-")
+                page.get_by_role("link", name="Dashboard", exact=True).click()
+                passed("Tailscale-Einstellungen, Bestätigung und Diagnose")
                 for name in ("Dienstzertifikate", "Vertrauensstelle", "Automatische Erneuerung"):
                     page.locator(".overview-card").filter(has=page.get_by_text(name, exact=True)).click()
                     expect(page).to_have_url(__import__("re").compile(r"#(certificates|ca|acme)$"))

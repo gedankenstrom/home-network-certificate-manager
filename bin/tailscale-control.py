@@ -142,6 +142,62 @@ def effective_policy(p, state):
     return {**p, "network_targets": targets}
 
 
+def preferences(state):
+    p = state.get("preferences") or {}
+    if not isinstance(p, dict):
+        p = {}
+    return {"default_mode": p.get("default_mode") if p.get("default_mode") in ("serve", "funnel") else "serve",
+            "name_prefix": p.get("name_prefix") if valid_prefix(p.get("name_prefix")) else ""}
+
+
+def valid_prefix(value):
+    return isinstance(value, str) and (value == "" or bool(re.fullmatch(r"[a-z][a-z0-9-]{0,18}-", value)))
+
+
+def settings_view(p, state):
+    try:
+        oauth = bool(oauth_config())
+        oauth_valid = True
+    except (Refused, OSError, ValueError, TypeError):
+        oauth, oauth_valid = False, False
+    return {"preferences": preferences(state), "oauth_configured": oauth, "oauth_valid": oauth_valid,
+            "docker_discovery": p.get("docker_discovery") is True,
+            "relay_configured": bool(re.fullmatch(r"sha256:[0-9a-f]{64}", str(p.get("relay_image", "")))),
+            "network_enrollment": enrollment_rules(p),
+            "target_count": len(p.get("targets", [])) + len(p.get("network_targets", []))}
+
+
+def diagnostics(state, p):
+    checks = []
+    docker_ready = False
+    def add(name, status, detail):
+        checks.append({"name": name, "status": status, "detail": detail})
+    try:
+        docker("info", "--format", "{{.ServerVersion}}", timeout=12)
+        docker_ready = True
+        add("Docker", "ok", "Docker ist erreichbar.")
+    except Refused:
+        add("Docker", "error", "Docker ist nicht erreichbar.")
+    else:
+        try:
+            image_ready = bool(inspect("image", IMAGE, True))
+            add("Tailscale-Image", "ok" if image_ready else "warning",
+                "Image vorhanden." if image_ready else "Image fehlt.")
+        except Refused:
+            add("Tailscale-Image", "error", "Image konnte nicht geprüft werden.")
+    view = settings_view(p, state)
+    add("OAuth zur Geräteverwaltung", "ok" if view["oauth_configured"] else "warning",
+        "Zugang hinterlegt." if view["oauth_configured"] else "Optionaler Zugang fehlt oder ist ungültig.")
+    add("Relay-Konfiguration", "ok" if view["relay_configured"] else "warning",
+        "Image-ID hinterlegt." if view["relay_configured"] else "Host-Administration muss das Relay konfigurieren.")
+    if state.get("enabled") and docker_ready:
+        for r in state["services"].values():
+            record = public_record(r)
+            status = record.get("status", "Unavailable")
+            add(r["name"], "ok" if status == "Running" else "warning", "Tailscale-Knoten: " + str(status))
+    return {"checks": checks}
+
+
 def network_target(p, name, port):
     if not isinstance(name, str) or not NAME.fullmatch(name) or type(port) is not int or not 1 <= port <= 65535:
         raise Refused("Ungültiges Netzwerkziel.")
@@ -533,16 +589,29 @@ def provision(r, obj, image):
            "--entrypoint", "python3", image, "-B", "/relay.py", *relay_args)
 
 
-def handle(req):
+def handle(req, snapshot=None):
     if not isinstance(req, dict):
         raise Refused("Ungültige Anfrage.")
     action = req.get("action")
     statepath = BASE / "state.json"
-    state = secure_json(statepath, {"enabled": False, "services": {}})
+    state = snapshot if snapshot is not None else secure_json(statepath, {"enabled": False, "services": {}})
     if action == "summary":
         return overview_summary(state)
     p = effective_policy(policy(), state)
     services = state["services"]
+    if action == "settings":
+        return settings_view(p, state)
+    if action == "diagnostics":
+        return diagnostics(state, p)
+    if action == "save_preferences":
+        mode, prefix = req.get("default_mode"), req.get("name_prefix")
+        if req.get("confirmed") is not True or mode not in ("serve", "funnel") or not valid_prefix(prefix):
+            raise Refused("Ungültige Einstellungen oder Bestätigung fehlt.")
+        if mode == "funnel" and preferences(state)["default_mode"] != "funnel" and req.get("public_confirmed") is not True:
+            raise Refused("Die öffentliche Vorgabe muss gesondert bestätigt werden.")
+        state["preferences"] = {"default_mode": mode, "name_prefix": prefix}
+        save(statepath, state)
+        return {"ok": True}
     if action == "status":
         networks = [{k: t[k] for k in ("name", "address", "ports", "scheme") if k in t}
                     for t in p.get("network_targets", []) if isinstance(t, dict)]
@@ -563,6 +632,7 @@ def handle(req):
         except Refused:
             remote_delete_configured = False
         return {"enabled": state["enabled"], "image_ready": bool(inspect("image", IMAGE, True)),
+                "preferences": preferences(state),
                 "remote_delete_configured": remote_delete_configured,
                 "targets": p["targets"], "network_targets": networks,
                 "discovered_targets": discovered, "network_enrollment": enrollment_rules(p),
@@ -783,17 +853,17 @@ def main():
         if BASE.is_symlink() or BASE.stat().st_uid != 0 or BASE.stat().st_mode & 0o077:
             raise Refused("Unsicherer Zustandsordner.")
         with open(BASE / "lock", "a") as lock:
-            if isinstance(req, dict) and req.get("action") == "summary":
+            if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics"):
                 fcntl.flock(lock, fcntl.LOCK_SH)
                 snapshot = secure_json(BASE / "state.json", {"enabled": False, "services": {}})
             else:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 result = handle(req)
-        if isinstance(req, dict) and req.get("action") == "summary":
-            result = overview_summary(snapshot)
-        if req.get("action") not in ("status", "summary"):
+        if isinstance(req, dict) and req.get("action") in ("summary", "settings", "diagnostics"):
+            result = handle(req, snapshot)
+        if req.get("action") not in ("status", "summary", "settings", "diagnostics"):
             logging.warning("Tailscale action=%s result=ok", req.get("action") if req.get("action") in
-                            ("enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
+                            ("enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target", "save_preferences") else "unknown")
     except Refused as e:
         result = {"error": str(e)}
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
@@ -801,7 +871,7 @@ def main():
     if "error" in result:
         action = req.get("action") if isinstance(locals().get("req"), dict) else "invalid"
         logging.warning("Tailscale action=%s result=failed", action if action in
-                            ("status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
+                            ("status", "summary", "settings", "diagnostics", "save_preferences", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target") else "unknown")
     sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 

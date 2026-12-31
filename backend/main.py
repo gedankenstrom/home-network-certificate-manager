@@ -547,7 +547,7 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
 
 
 class TailscaleAction(BaseModel):
-    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target)$")
+    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target|settings|diagnostics|save_preferences)$")
     id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     name: str | None = Field(default=None, max_length=63)
     container: str | None = Field(default=None, max_length=128)
@@ -560,6 +560,8 @@ class TailscaleAction(BaseModel):
     confirmed: bool = False
     public_confirmed: bool = False
     local_only: bool = False
+    default_mode: str | None = Field(default=None, pattern=r"^(serve|funnel)$")
+    name_prefix: str | None = Field(default=None, max_length=20)
 
 
 @app.get("/api/tailscale/status")

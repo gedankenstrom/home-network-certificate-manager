@@ -3,12 +3,13 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Globe, Network, Plus, Refres
 import { apiFetch } from "./api";
 import { waitForHttps, type HttpsCheck, type Readiness } from "./httpsReadiness";
 import { enrollmentAllowed, type EnrollmentRule } from "./networkEnrollment";
+import { TailscaleSettings, defaultTailscalePreferences, suggestedTailscaleName, type TailscalePreferences } from "./TailscaleSettings";
 
 type Target = { container: string; ports: number[]; local_url?: string };
 type NetworkTarget = { name: string; address: string; ports: number[]; scheme?: "http" | "https" };
 type Service = { id: string; name: string; container: string; port: number; kind?: "network"; mode: "off" | "serve" | "funnel" | "unknown" | "blocked"; status: string; url: string; auth_url: string };
 type Status = { enabled: boolean; image_ready: boolean; remote_delete_configured?: boolean; targets: Target[]; discovered_targets?: Target[];
-  network_targets?: NetworkTarget[]; network_enrollment?: EnrollmentRule[]; enrolled_names?: string[]; services: Service[] };
+  network_targets?: NetworkTarget[]; network_enrollment?: EnrollmentRule[]; enrolled_names?: string[]; services: Service[]; preferences?: TailscalePreferences };
 function HttpsReadiness({ id }: { id: string }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<Readiness>({ phase: "checking", elapsed: 0 });
@@ -45,6 +46,8 @@ function HttpsReadiness({ id }: { id: string }) {
 
 export function ExternalHttps() {
   const [data, setData] = useState<Status | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [preferences, setPreferences] = useState<TailscalePreferences>(defaultTailscalePreferences);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,6 +86,7 @@ export function ExternalHttps() {
     const result = await response.json();
     if (!response.ok || result.error) throw new Error(result.error || result.detail || "Status nicht erreichbar.");
     setData(result as Status);
+    setPreferences(result.preferences ?? defaultTailscalePreferences);
   }, []);
   useEffect(() => {
     void refresh().catch(() => setError("Die optionale HTTPS-Verwaltung ist nicht erreichbar. Bitte die Host-Installation prüfen."));
@@ -112,13 +116,13 @@ export function ExternalHttps() {
   function selectTarget(value: string) {
     const t = dockerTargets.find(x => x.container === value);
     setTarget(value); setPort(t?.ports[0] ?? 0);
-    setName(value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63));
+    setName(suggestedTailscaleName(value, preferences.name_prefix));
   }
   function prepareNetworkTarget(targetName: string) {
     const targetInfo = data?.network_targets?.find(t => t.name === targetName);
     if (!targetInfo?.ports.length) return;
     setShowAdd(true); setNetwork(true); setManual(false); setInlineEnrolling(false);
-    setTarget(targetName); setPort(targetInfo.ports[0]); setName(targetName);
+    setTarget(targetName); setPort(targetInfo.ports[0]); setName(suggestedTailscaleName(targetName, preferences.name_prefix));
     setNameTouched(false); setPortTouched(false); setError("");
     window.requestAnimationFrame(() => {
       const field = document.getElementById("external-network-target");
@@ -141,7 +145,7 @@ export function ExternalHttps() {
           if (await act({ action: "enroll", name: deviceName || suggestedDeviceName, address, port: Number(devicePort), scheme,
             ...(scheme === "https" && tlsName ? { tls_name: tlsName } : {}), confirmed: true }, "Netzwerkgerät eingetragen. Noch keine HTTPS-Freigabe aktiv.")) {
             if (inline) {
-              setNetwork(true); setManual(false); setTarget(enrolledName); setPort(Number(devicePort)); setName(enrolledName);
+              setNetwork(true); setManual(false); setTarget(enrolledName); setPort(Number(devicePort)); setName(suggestedTailscaleName(enrolledName, preferences.name_prefix));
               setInlineEnrolling(false); setNameTouched(false);
             } else {
               setEnrolling(false);
@@ -184,8 +188,14 @@ export function ExternalHttps() {
         <div className="external-toolbar">
           {data && <button className="secondary-button" disabled={busy} onClick={() => void act({ action: data.enabled ? "disable" : "enable" }, "Einstellung gespeichert.")}>{data.enabled ? "Integration deaktivieren" : "Integration aktivieren"}</button>}
           <button className="external-icon-button" aria-label="Status aktualisieren" title="Status aktualisieren" disabled={busy} onClick={() => { setError(""); void refresh().catch(() => setError("Status nicht erreichbar.")); }}><RefreshCw size={17} /></button>
+          <button className="external-icon-button" aria-label="Tailscale-Einstellungen" title="Tailscale-Einstellungen" onClick={() => setSettingsOpen(true)}><Settings size={17} /></button>
         </div>
       </div>
+      {settingsOpen && <TailscaleSettings pendingLogins={(data?.services ?? []).filter(s => s.status !== "Running" && !!s.auth_url)
+        .map(s => ({ name: s.name, url: s.auth_url }))} close={() => setSettingsOpen(false)} saved={next => {
+        setPreferences(next); setNotice("Tailscale-Einstellungen gespeichert.");
+        void refresh().catch(() => setError("Status nicht erreichbar."));
+      }} />}
       {data && <div className="external-counts" aria-label="Übersicht der Freigaben">
         <div><strong>{services.length}</strong><span>Eingerichtet</span></div>
         <div><strong>{active}</strong><span>Aktiv</span></div>
@@ -248,7 +258,7 @@ export function ExternalHttps() {
               <label><span className="external-field-label">Netzwerkziel <span className="external-required">Pflicht</span></span>
                 <select id="external-network-target" required value={target} onChange={e => {
                   const t = data.network_targets?.find(x => x.name === e.target.value);
-                  setTarget(e.target.value); setPort(t?.ports[0] ?? 0); setName(e.target.value);
+                  setTarget(e.target.value); setPort(t?.ports[0] ?? 0); setName(suggestedTailscaleName(e.target.value, preferences.name_prefix));
                 }}><option value="">Ziel auswählen</option>
                   {data.network_targets?.map(t => <option key={t.name} value={t.name}>{t.name} · {t.address}</option>)}
                 </select>
@@ -341,8 +351,8 @@ export function ExternalHttps() {
           </div>
           {manageId === s.id && <div className="external-management">
             {(s.status === "Stopped" || s.status === "Missing") && s.mode === "off" && <button className="secondary-button" disabled={busy} onClick={() => void act({ action: "resume", id: s.id, confirmed: true }, "Gerät gestartet.")}><Power size={15} /> Gerät starten</button>}
-            {s.mode !== "serve" && s.mode !== "blocked" && s.mode !== "unknown" && <button className="secondary-button" disabled={busy || s.status !== "Running"} onClick={() => void mode(s.id, "serve")}>Privat aktivieren</button>}
-            {s.mode !== "funnel" && s.mode !== "blocked" && s.mode !== "unknown" && <button className="secondary-button" disabled={busy || s.status !== "Running"} onClick={() => { setPublicId(s.id); setConsent(false); }}>Öffentlich freigeben</button>}
+            {s.mode !== "serve" && s.mode !== "blocked" && s.mode !== "unknown" && <button className={preferences.default_mode === "serve" ? "primary-button" : "secondary-button"} disabled={busy || s.status !== "Running"} onClick={() => void mode(s.id, "serve")}>Privat aktivieren</button>}
+            {s.mode !== "funnel" && s.mode !== "blocked" && s.mode !== "unknown" && <button className={preferences.default_mode === "funnel" ? "primary-button" : "secondary-button"} disabled={busy || s.status !== "Running"} onClick={() => { setPublicId(s.id); setConsent(false); }}>Öffentlich freigeben</button>}
             {(s.mode === "serve" || s.mode === "funnel") && <button className="secondary-button" disabled={busy} onClick={() => void mode(s.id, "off")}>Deaktivieren</button>}
             <button className="secondary-button external-danger" disabled={busy} onClick={() => {
               if (window.confirm("Gerät aus Tailscale und dem Manager entfernen? Die Freigabe endet dauerhaft.")) void act({ action: "remove", id: s.id, confirmed: true }, "Gerät entfernt.");

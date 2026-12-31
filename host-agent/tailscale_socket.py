@@ -3,7 +3,8 @@ import json
 import socket
 
 SOCKET = "/run/cert-manager-tailscale.sock"
-ACTIONS = {"status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target"}
+ACTIONS = {"status", "summary", "enable", "disable", "pull", "create", "mode", "remove", "check", "resume", "enroll", "remove_target",
+           "settings", "diagnostics", "save_preferences"}
 
 
 def request(payload):

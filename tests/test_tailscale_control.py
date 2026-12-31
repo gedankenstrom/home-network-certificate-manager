@@ -59,6 +59,39 @@ class TailscaleControlTests(unittest.TestCase):
         self.assertEqual(result, dict(enabled=True, total=4, active=1, inactive=3,
                                       serve=1, funnel=1, issues=2))
 
+    def test_preferences_are_available_when_disabled_and_public_requires_confirmation(self):
+        self.state["enabled"] = False
+        self.assertEqual(ts.preferences(self.state), {"default_mode": "serve", "name_prefix": ""})
+        request = dict(action="save_preferences", default_mode="funnel", name_prefix="home-", confirmed=True)
+        with self.assertRaises(ts.Refused):
+            self.call(request)
+        self.call(dict(request, public_confirmed=True))
+        self.assertEqual(ts.preferences(self.state), {"default_mode": "funnel", "name_prefix": "home-"})
+        self.assertFalse(self.state["enabled"])
+
+    def test_preferences_reject_invalid_values_without_saving(self):
+        for prefix in ("UPPER-", "a" * 21, "bad", "../", None):
+            with self.subTest(prefix=prefix), self.assertRaises(ts.Refused):
+                self.call(dict(action="save_preferences", default_mode="serve", name_prefix=prefix, confirmed=True))
+        self.assertEqual(self.saved, [])
+
+    def test_settings_only_expose_configuration_flags(self):
+        with patch.object(ts, "oauth_config", return_value={"client_secret": "secret"}):
+            result = ts.settings_view(self.policy, self.state)
+        self.assertTrue(result["oauth_configured"])
+        self.assertNotIn("secret", repr(result))
+        self.assertNotIn("relay_image", result)
+
+    def test_diagnostics_reports_unavailable_docker_without_modifying_state(self):
+        before = copy.deepcopy(self.state)
+        self.state["enabled"] = False
+        before["enabled"] = False
+        with patch.object(ts, "docker", side_effect=ts.Refused("offline")), \
+             patch.object(ts, "oauth_config", return_value=None):
+            result = ts.diagnostics(self.state, self.policy)
+        self.assertEqual(result["checks"][0]["status"], "error")
+        self.assertEqual(self.state, before)
+
     def test_funnel_requires_separate_confirmation(self):
         with patch.object(ts, "target_for", return_value=self.obj), patch.object(ts, "apply_mode") as apply:
             with self.assertRaises(ts.Refused):
