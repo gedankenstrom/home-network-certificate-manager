@@ -1,5 +1,12 @@
 # Änderungsverlauf
 
+## v0.8.1 – Stabil
+
+- Kompakte Übersicht für externes HTTPS im Hauptdashboard mit Freigabe- und Verbindungsstatus.
+- Direkter Zugang zur HTTPS-Verwaltung und Hinweise auf ungeklärte Freigaben.
+
+Siehe [Release Notes](docs/release-notes-v0.8.1.md).
+
 ## v0.8.0 – Vorgesehen
 
 - Optionale HTTPS-Freigaben über Tailscale Serve und Funnel mit getrennter Bestätigung für öffentlichen Zugriff.
