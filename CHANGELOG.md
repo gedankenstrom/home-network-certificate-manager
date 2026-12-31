@@ -1,5 +1,11 @@
 # Änderungsverlauf
 
+## Unveröffentlicht
+
+- Geführte Tailscale-OAuth-Verwaltung mit geschützter Eingabe und Prüfung ergänzen.
+- Verbindung und Trennung einzelner Tailscale-Knoten in den Einstellungen anbieten.
+- Die optionale Docker-Erkennung über ein geschütztes Host-Werkzeug einrichten und prüfen.
+
 ## v0.8.2 – Stabil
 
 - Tailscale-Einstellungen direkt aus der HTTPS-Übersicht öffnen.

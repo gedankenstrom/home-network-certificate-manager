@@ -7,7 +7,7 @@ import { TailscaleSettings, defaultTailscalePreferences, suggestedTailscaleName,
 
 type Target = { container: string; ports: number[]; local_url?: string };
 type NetworkTarget = { name: string; address: string; ports: number[]; scheme?: "http" | "https" };
-type Service = { id: string; name: string; container: string; port: number; kind?: "network"; mode: "off" | "serve" | "funnel" | "unknown" | "blocked"; status: string; url: string; auth_url: string };
+type Service = { id: string; name: string; container: string; port: number; kind?: "network"; mode: "off" | "serve" | "funnel" | "unknown" | "blocked"; status: string; url: string; auth_url: string; tailnet?: string };
 type Status = { enabled: boolean; image_ready: boolean; remote_delete_configured?: boolean; targets: Target[]; discovered_targets?: Target[];
   network_targets?: NetworkTarget[]; network_enrollment?: EnrollmentRule[]; enrolled_names?: string[]; services: Service[]; preferences?: TailscalePreferences };
 function HttpsReadiness({ id }: { id: string }) {
@@ -191,8 +191,16 @@ export function ExternalHttps() {
           <button className="external-icon-button" aria-label="Tailscale-Einstellungen" title="Tailscale-Einstellungen" onClick={() => setSettingsOpen(true)}><Settings size={17} /></button>
         </div>
       </div>
-      {settingsOpen && <TailscaleSettings pendingLogins={(data?.services ?? []).filter(s => s.status !== "Running" && !!s.auth_url)
-        .map(s => ({ name: s.name, url: s.auth_url }))} close={() => setSettingsOpen(false)} saved={next => {
+      {settingsOpen && <TailscaleSettings nodes={data?.services ?? []}
+        nodeAction={(action, id) => act({ action, id, confirmed: true }, action === "disconnect" ? "Knoten getrennt." : "Knoten gestartet.")}
+        connect={() => { void (async () => {
+          if (!data) return;
+          if (!data.enabled) {
+            if (!window.confirm("Tailscale-Integration aktivieren, um einen Knoten einzurichten?")) return;
+            if (!await act({ action: "enable" }, "Integration aktiviert.")) return;
+          }
+          setSettingsOpen(false); setShowAdd(true);
+        })(); }} close={() => setSettingsOpen(false)} saved={next => {
         setPreferences(next); setNotice("Tailscale-Einstellungen gespeichert.");
         void refresh().catch(() => setError("Status nicht erreichbar."));
       }} />}

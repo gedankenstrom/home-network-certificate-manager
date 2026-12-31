@@ -42,6 +42,15 @@ Für ein Gerät wie einen Raspberry Pi wird kein Agent auf dem Gerät benötigt.
 
 Die geschützte Host-Konfiguration kann die automatische Docker-Erkennung mit `"docker_discovery": true` erlauben. Dann werden laufende, geeignete Container mit ihren in Docker deklarierten TCP-Ports angeboten. Ein deklarierter Port ist kein Nachweis für HTTP. Prüfe den Dienst vor der Freigabe. Die Erkennung ist standardmäßig deaktiviert und erlaubt Zugriff auf alle erkannten geeigneten Container. Für engere Kontrolle die einzelnen `targets` verwenden.
 
+Die Host-Administration kann die Erkennung gezielt aktivieren. Der Befehl übernimmt vorhandene Einstellungen und ermittelt bei Bedarf die lokale Image-ID des Manager-Backends. Er erstellt keine HTTPS-Freigaben.
+
+```bash
+sudo python3 /opt/cert-manager/bin/configure-tailscale-discovery.py --enable
+sudo python3 /opt/cert-manager/bin/configure-tailscale-discovery.py --status
+```
+
+Mit `--disable` lässt sich die automatische Erkennung abschalten. Freigaben, deren Ziele ausschließlich über die Erkennung erlaubt waren, werden bei der nächsten Host-Prüfung deaktiviert. Hinterlege benötigte Ziele vorher einzeln unter `targets`.
+
 Für Netzwerkgeräte kann die Administration zusätzlich begrenzte Aufnahmebereiche hinterlegen. Beispiel für genau eine Adresse und einen Port
 
 ```json
@@ -76,9 +85,13 @@ verwaltet. Der Host-Timer prüft regelmäßig die Relay-Verbindung und Zielregel
 
 Beim Deaktivieren werden verwaltete Freigaben zurückgesetzt und die zugehörigen Container gestoppt. Für das automatische Entfernen aus Tailscale ist ein OAuth-Zugang erforderlich. Der Manager gleicht Geräte-ID und Namen ab und löscht anschließend die lokale Identität. Bei einem API-Fehler bleiben die lokalen Daten für einen erneuten Versuch erhalten. Ohne OAuth kann ausdrücklich nur lokal entfernt werden. Der Tailscale-Eintrag muss dann gegebenenfalls manuell gelöscht werden.
 
-### Automatisches Entfernen einrichten
+### OAuth-Geräteverwaltung einrichten
 
-Erstelle in der Tailscale-Verwaltung einen OAuth-Client mit `devices:core` und den erforderlichen Tags. Die Berechtigungen müssen die verwalteten Knoten umfassen. Hinterlege die Zugangsdaten ausschließlich auf dem Host in `/etc/cert-manager/tailscale-oauth.json` als root-eigene Datei mit Modus 0600. Das Format lautet
+Die Anmeldung erfolgt für jeden Tailscale-Knoten einzeln. Für das automatische Entfernen von Geräten kann die Host-Administration zusätzlich die OAuth-Verwaltung im Dashboard erlauben. Dazu in der bestehenden, root-eigenen Datei `/etc/cert-manager/tailscale-targets.json` den Eintrag `"dashboard_oauth_management": true` ergänzen. Ohne diese Freigabe bleibt die Verwaltung auf dem Host. Zugangsdaten können nur über ein per HTTPS geöffnetes Dashboard eingegeben werden.
+
+Unter „Tailscale-Einstellungen“ → „OAuth einrichten“ führt der Dialog zur Tailscale-Verwaltung. Erstelle dort einen OAuth-Client mit `devices:core` (Schreiben) und möglichst eingeschränkten Tags für die verwalteten Knoten. Der Manager prüft den Gerätezugriff vor dem Speichern. Die Berechtigung für das Löschen eines bestimmten Geräts lässt sich ohne Löschung nicht vollständig prüfen.
+
+Alternativ können die Zugangsdaten auf dem Host in `/etc/cert-manager/tailscale-oauth.json` als root-eigene Datei mit Modus 0600 hinterlegt werden. Das Format lautet
 
 ```json
 {
@@ -88,7 +101,7 @@ Erstelle in der Tailscale-Verwaltung einen OAuth-Client mit `devices:core` und d
 }
 ```
 
-Der Zugang erlaubt Geräteverwaltung im Tailnet und ist entsprechend zu schützen. Keine Geheimnisse im Dashboard oder in Git speichern. Bei fehlender Berechtigung verweigert Tailscale die Löschung. Prüfe dann die OAuth- und Tag-Berechtigungen.
+Der Zugang erlaubt Geräteverwaltung im Tailnet und ist entsprechend zu schützen. Zugangsdaten nicht in Git speichern. Das Entfernen im Dashboard löscht die lokale Konfiguration. Zum Widerrufen den OAuth-Client zusätzlich bei Tailscale löschen.
 
 ## Sicherung und Wiederherstellung
 

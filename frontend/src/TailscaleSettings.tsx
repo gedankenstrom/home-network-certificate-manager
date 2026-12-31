@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, RefreshCw, Settings, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Link2, RefreshCw, Settings, X } from "lucide-react";
 import { apiFetch } from "./api";
 import type { EnrollmentRule } from "./networkEnrollment";
+import { TailscaleOAuth } from "./TailscaleOAuth";
 
 export type TailscalePreferences = { default_mode: "serve" | "funnel"; name_prefix: string };
 export const defaultTailscalePreferences: TailscalePreferences = { default_mode: "serve", name_prefix: "" };
 type SettingsView = {
   preferences: TailscalePreferences; oauth_configured: boolean; oauth_valid: boolean;
-  docker_discovery: boolean; relay_configured: boolean; target_count: number; network_enrollment: EnrollmentRule[];
+  oauth_management_allowed: boolean; docker_discovery: boolean; relay_configured: boolean; target_count: number; network_enrollment: EnrollmentRule[];
 };
 type Check = { name: string; status: "ok" | "warning" | "error"; detail: string };
+export type TailscaleNode = { id: string; name: string; status: string; mode: string; auth_url: string; tailnet?: string };
 
 export function suggestedTailscaleName(value: string, prefix: string) {
   const clean = value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -26,9 +28,10 @@ async function request(action: string, fields: Record<string, unknown> = {}) {
   return result;
 }
 
-export function TailscaleSettings({ close, saved, pendingLogins }: {
+export function TailscaleSettings({ close, saved, nodes, connect, nodeAction }: {
   close: () => void; saved: (preferences: TailscalePreferences) => void;
-  pendingLogins: { name: string; url: string }[];
+  nodes: TailscaleNode[]; connect: () => void;
+  nodeAction: (action: string, id: string) => Promise<boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [view, setView] = useState<SettingsView | null>(null);
@@ -62,6 +65,24 @@ export function TailscaleSettings({ close, saved, pendingLogins }: {
     catch (e) { setError(e instanceof Error ? e.message : "Diagnose fehlgeschlagen."); }
     finally { setBusy(false); }
   }
+  async function refreshView() {
+    const result = await request("settings");
+    setView(result as SettingsView);
+  }
+  async function oauthAction(action: string, fields: Record<string, unknown> = {}) {
+    setBusy(true); setError("");
+    try { await request(action, fields); await refreshView(); }
+    finally { setBusy(false); }
+  }
+  async function changeNode(action: string, id: string) {
+    if (!window.confirm(action === "disconnect"
+      ? "Knoten trennen? Seine HTTPS-Freigabe wird deaktiviert. Die Geräteidentität bleibt lokal erhalten."
+      : "Knoten erneut starten? Die HTTPS-Freigabe bleibt deaktiviert.")) return;
+    setBusy(true); setError("");
+    try {
+      if (!await nodeAction(action, id)) setError("Knotenaktion fehlgeschlagen. Bitte den Status prüfen.");
+    } finally { setBusy(false); }
+  }
   return <dialog ref={dialog} className="tailscale-settings-dialog" aria-labelledby="tailscale-settings-title"
     onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
     <div className="ts-settings-header">
@@ -91,11 +112,23 @@ export function TailscaleSettings({ close, saved, pendingLogins }: {
         </section>
         <section>
           <h3>Verbindung und Zugriff</h3>
-          <p>Die Anmeldung erfolgt für jeden Knoten über Tailscale. OAuth für das automatische Entfernen wird auf dem Host eingerichtet.</p>
-          {pendingLogins.filter(login => /^https:\/\/login\.tailscale\.com\/[A-Za-z0-9/_?=&%-]+$/.test(login.url)).map(login =>
-            <a key={login.name} href={login.url} target="_blank" rel="noreferrer">Bei Tailscale anmelden · {login.name}</a>)}
-          <div className="ts-settings-line"><span>OAuth für Geräteverwaltung</span><strong>{view.oauth_configured ? "Hinterlegt" : view.oauth_valid ? "Nicht eingerichtet" : "Konfiguration prüfen"}</strong></div>
+          <p>Jede Freigabe nutzt einen eigenen Tailscale-Knoten mit separater Anmeldung.</p>
+          {!nodes.length && <p>Keine Knoten eingerichtet.</p>}
+          {nodes.map(node => <div className="ts-node-row" key={node.id}>
+            <div><strong>{node.name}</strong><p>{node.status === "Running" ? "Verbunden" : node.status === "NeedsLogin" ? "Anmeldung erforderlich" : node.status}
+              {node.tailnet ? ` · ${node.tailnet}` : ""}</p></div>
+            <div className="ts-oauth-actions">
+              {/^https:\/\/login\.tailscale\.com\/[A-Za-z0-9/_?=&%-]+$/.test(node.auth_url) &&
+                <a className="secondary-button" href={node.auth_url} target="_blank" rel="noreferrer">Bei Tailscale anmelden</a>}
+              {node.status === "Running" && <button className="secondary-button" disabled={busy} onClick={() => void changeNode("disconnect", node.id)}>Trennen</button>}
+              {node.mode === "off" && ["Stopped", "Missing"].includes(node.status) &&
+                <button className="secondary-button" disabled={busy} onClick={() => void changeNode("resume", node.id)}>Erneut verbinden</button>}
+            </div>
+          </div>)}
+          <button className="secondary-button ts-connect" disabled={busy} onClick={connect}><Link2 size={15} /> Mit Tailscale verbinden</button>
         </section>
+        <TailscaleOAuth configured={view.oauth_configured} valid={view.oauth_valid} allowed={view.oauth_management_allowed === true}
+          busy={busy} run={oauthAction} refresh={refreshView} pending={setBusy} />
         <details>
           <summary>Erweiterte Host-Einstellungen</summary>
           <p>Die Host-Administration verwaltet diese Sicherheitsregeln. Änderungen erfolgen auf dem Host.</p>
@@ -106,7 +139,6 @@ export function TailscaleSettings({ close, saved, pendingLogins }: {
           {view.network_enrollment.length ? <ul>{view.network_enrollment.map((rule, i) =>
             <li key={i}>{rule.cidr} · {rule.ports.join(", ")} · {rule.schemes.join("/")}</li>)}</ul> : <p>Keine Aufnahmebereiche hinterlegt.</p>}
           <p>Docker startet verwaltete Container nach einem Neustart wieder, sofern sie nicht bewusst gestoppt wurden. Der Host-Timer prüft die Relay-Verbindung und Zielregeln.</p>
-          <p>OAuth auf dem Host einrichten mit <code>sudo python3 /opt/cert-manager/bin/configure-tailscale-oauth.py</code>.</p>
         </details>
         <section>
           <div className="ts-settings-line"><h3>Diagnose</h3><button className="secondary-button" disabled={busy} onClick={() => void diagnose()}><RefreshCw size={15} /> Prüfen</button></div>

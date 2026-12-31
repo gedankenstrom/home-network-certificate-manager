@@ -161,10 +161,72 @@ def settings_view(p, state):
     except (Refused, OSError, ValueError, TypeError):
         oauth, oauth_valid = False, False
     return {"preferences": preferences(state), "oauth_configured": oauth, "oauth_valid": oauth_valid,
+            "oauth_management_allowed": p.get("dashboard_oauth_management") is True,
             "docker_discovery": p.get("docker_discovery") is True,
             "relay_configured": bool(re.fullmatch(r"sha256:[0-9a-f]{64}", str(p.get("relay_image", "")))),
             "network_enrollment": enrollment_rules(p),
             "target_count": len(p.get("targets", [])) + len(p.get("network_targets", []))}
+
+
+def verify_oauth(config):
+    """Request the required scope and read the device list without changing devices."""
+    token = api_request("oauth/token", data={"grant_type": "client_credentials",
+        "client_id": config["client_id"], "client_secret": config["client_secret"],
+        "scope": "devices:core"}, method="POST")
+    access = token.get("access_token")
+    scope = token.get("scope")
+    if not isinstance(access, str) or not access or (scope and not
+            set(str(scope).split()).intersection({"devices", "devices:core", "all"})):
+        raise Refused("Tailscale hat den erforderlichen Gerätezugang nicht bestätigt.")
+    devices = api_request("tailnet/" + urllib.parse.quote(config["tailnet"], safe="") + "/devices", access)
+    if not isinstance(devices.get("devices"), list):
+        raise Refused("Tailscale-Gerätezugriff konnte nicht bestätigt werden.")
+
+
+def manage_oauth(req, p):
+    if p.get("dashboard_oauth_management") is not True:
+        raise Refused("Die Host-Administration hat die OAuth-Verwaltung im Dashboard nicht freigegeben.")
+    if req.get("confirmed") is not True:
+        raise Refused("Bestätigung erforderlich.")
+    directory = OAUTH.parent
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise Refused("Unsicherer Host-Konfigurationsordner.")
+    existing = OAUTH.exists() or OAUTH.is_symlink()
+    if existing:
+        info = OAUTH.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise Refused("Unsichere OAuth-Konfigurationsdatei.")
+    action = req.get("action")
+    if action == "remove_oauth":
+        if not existing:
+            raise Refused("Kein OAuth-Zugang hinterlegt.")
+        OAUTH.unlink()
+        fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return {"ok": True}
+    if action == "verify_oauth":
+        if not existing:
+            raise Refused("Kein OAuth-Zugang hinterlegt.")
+        config = oauth_config()
+        if not config:
+            raise Refused("Kein gültiger OAuth-Zugang hinterlegt.")
+        verify_oauth(config)
+        return {"ok": True}
+    if existing and req.get("replace_confirmed") is not True:
+        raise Refused("Ersetzen des vorhandenen OAuth-Zugangs muss bestätigt werden.")
+    config = {k: req.get(k) for k in ("client_id", "client_secret", "tailnet")}
+    if (not all(isinstance(config[k], str) and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", config[k])
+                for k in ("client_id", "client_secret"))
+            or not isinstance(config["tailnet"], str)
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,253}", config["tailnet"])):
+        raise Refused("OAuth-Eingaben sind ungültig.")
+    verify_oauth(config)
+    save(OAUTH, config)
+    return {"ok": True}
 
 
 def diagnostics(state, p):
@@ -410,6 +472,7 @@ def public_record(r):
         return {**r, "status": "name_conflict", "url": "", "auth_url": ""}
     return {**r, "_node_id": s.get("node_id", "") if dns and dns.split(".")[0] == r["name"] else "",
             "status": s.get("backend", "Unavailable"), "auth_url": s.get("auth_url", ""),
+            "tailnet": dns.split(".", 1)[1] if dns and "." in dns else "",
             "url": "https://" + dns if dns and r["mode"] in ("serve", "funnel") else ""}
 
 
@@ -612,6 +675,8 @@ def handle(req, snapshot=None):
         state["preferences"] = {"default_mode": mode, "name_prefix": prefix}
         save(statepath, state)
         return {"ok": True}
+    if action in ("configure_oauth", "verify_oauth", "remove_oauth"):
+        return manage_oauth(req, p)
     if action == "status":
         networks = [{k: t[k] for k in ("name", "address", "ports", "scheme") if k in t}
                     for t in p.get("network_targets", []) if isinstance(t, dict)]
@@ -746,6 +811,27 @@ def handle(req, snapshot=None):
     if not isinstance(id_, str) or not ID.fullmatch(id_) or id_ not in services:
         raise Refused("Unbekannte Freigabe.")
     r = services[id_]
+    if action == "disconnect":
+        if req.get("confirmed") is not True:
+            raise Refused("Bestätigung erforderlich.")
+        node, relay, _ = names(id_)
+        r["mode"] = "unknown"
+        save(statepath, state)
+        try:
+            apply_mode(r, "off")
+        except Refused:
+            for resource in (node, relay):
+                if owned("container", resource, id_):
+                    docker("stop", resource)
+            r["mode"] = "blocked"
+            save(statepath, state)
+            raise Refused("Knoten gestoppt. Freigabestatus konnte nicht zurückgesetzt werden.") from None
+        r["mode"] = "off"
+        save(statepath, state)
+        for resource in (node, relay):
+            if owned("container", resource, id_):
+                docker("stop", resource)
+        return {"ok": True}
     if action == "resume":
         if r["mode"] != "off" or req.get("confirmed") is not True:
             raise Refused("Nur zurückgesetzte Geräte können gestartet werden.")
@@ -773,6 +859,7 @@ def handle(req, snapshot=None):
             raise Refused("Gerät unvollständig. Bitte entfernen und neu anlegen.")
         docker("start", node)
         docker("start", relay)
+        repair_relay_namespace(r)
         return {"ok": True}
     if action == "remove":
         if req.get("confirmed") is not True:

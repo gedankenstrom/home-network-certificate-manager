@@ -22,6 +22,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 import auth
 import pki_lab_client
@@ -547,7 +548,7 @@ def host_agent_request(path, method="GET", payload=None, timeout=10):
 
 
 class TailscaleAction(BaseModel):
-    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target|settings|diagnostics|save_preferences)$")
+    action: str = Field(pattern=r"^(enable|disable|pull|create|mode|remove|check|resume|enroll|remove_target|settings|diagnostics|save_preferences|disconnect|verify_oauth|remove_oauth)$")
     id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     name: str | None = Field(default=None, max_length=63)
     container: str | None = Field(default=None, max_length=128)
@@ -577,6 +578,41 @@ def tailscale_summary():
 @app.post("/api/tailscale/action")
 def tailscale_action(payload: TailscaleAction):
     return host_agent_request("/tailscale/action", "POST", payload.model_dump(exclude_none=True), timeout=330)
+
+
+@app.post("/api/tailscale/oauth")
+async def configure_tailscale_oauth(request: Request):
+    # Parse secrets explicitly so validation errors never echo request contents.
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    if not COOKIE_SECURE or not secure or request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        raise HTTPException(status_code=403, detail="OAuth-Einrichtung ist nur über HTTPS möglich.")
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=400, detail="Ungültige OAuth-Eingaben.")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 2048:
+            raise HTTPException(status_code=400, detail="Ungültige OAuth-Eingaben.")
+        raw.extend(chunk)
+    try:
+        body = json.loads(raw)
+        if not isinstance(body, dict) or set(body) != {"client_id", "client_secret", "tailnet", "replace_confirmed"}:
+            raise ValueError()
+        if (not all(isinstance(body[k], str) and re.fullmatch(r"[A-Za-z0-9._-]{8,256}", body[k])
+                    for k in ("client_id", "client_secret"))
+                or not isinstance(body["tailnet"], str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,253}", body["tailnet"])
+                or type(body["replace_confirmed"]) is not bool):
+            raise ValueError()
+    except (ValueError, TypeError, UnicodeError):
+        raise HTTPException(status_code=400, detail="Ungültige OAuth-Eingaben.") from None
+    try:
+        result = await run_in_threadpool(host_agent_request, "/tailscale/action", "POST",
+            {**body, "action": "configure_oauth", "confirmed": True}, 120)
+    except HTTPException:
+        raise HTTPException(status_code=503, detail="OAuth-Einrichtung nicht erreichbar.") from None
+    if result.get("error"):
+        # Host errors are deliberately generic here.
+        raise HTTPException(status_code=400, detail="OAuth-Prüfung fehlgeschlagen. Zugang, Berechtigungen und Host-Freigabe prüfen.")
+    return {"ok": result.get("ok") is True}
 
 
 @app.get("/api/pki/production-status")

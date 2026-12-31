@@ -641,6 +641,13 @@ button:not(.overview-card):not(.ca-action):not(.next-action),
 .external-https .ts-checks li { display: flex; align-items: flex-start; gap: 7px; }
 .external-https .ts-checks svg { flex: none; color: var(--ex-accent); }
 .external-https .ts-settings-footer { justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--ex-border); }
+.external-https .ts-oauth-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.external-https .ts-oauth h3, .external-https .ts-oauth-form a { display: inline-flex; align-items: center; gap: 6px; }
+.external-https .ts-oauth-form { display: grid; gap: 10px; }
+.external-https .ts-oauth-form ol { margin: 0; padding-left: 20px; color: var(--ex-muted); font-size: 13px; }
+.external-https .ts-oauth-form label { display: grid; gap: 5px; }
+.external-https .ts-oauth-form button, .external-https .ts-connect { justify-self: start; width: fit-content; }
+.external-https .ts-node-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--ex-border); }
 @media (max-width: 480px) {
   .external-https :is(.ts-settings-header,.ts-settings-body,.ts-settings-footer) { padding: 12px; }
 }

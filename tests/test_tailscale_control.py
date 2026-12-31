@@ -10,6 +10,26 @@ spec.loader.exec_module(ts)
 
 
 class TailscaleControlTests(unittest.TestCase):
+    def test_disconnect_requires_confirmation_and_preserves_identity(self):
+        id_ = "a" * 32
+        self.state["services"][id_]["mode"] = "funnel"
+        with patch.object(ts, "apply_mode") as mode, patch.object(ts, "owned", return_value=True), patch.object(ts, "docker") as docker:
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "disconnect", "id": id_})
+            self.call({"action": "disconnect", "id": id_, "confirmed": True})
+        mode.assert_called_once_with(self.state["services"][id_], "off")
+        self.assertEqual(self.state["services"][id_]["mode"], "off")
+        self.assertEqual(docker.call_count, 2)
+
+    def test_disconnect_failure_marks_blocked_and_stops_owned_resources(self):
+        id_ = "a" * 32
+        with patch.object(ts, "apply_mode", side_effect=ts.Refused("failed")), \
+                patch.object(ts, "owned", return_value=True), patch.object(ts, "docker") as docker:
+            with self.assertRaises(ts.Refused):
+                self.call({"action": "disconnect", "id": id_, "confirmed": True})
+        self.assertEqual(self.state["services"][id_]["mode"], "blocked")
+        self.assertEqual(docker.call_count, 2)
+
     def setUp(self):
         self.state = {"enabled": True, "services": {
             "a" * 32: {"id": "a" * 32, "name": "paperless", "container": "paperless",
