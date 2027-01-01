@@ -8,8 +8,7 @@ Die lokale Zertifikatsverwaltung ist der Kern des Projekts. Sie funktioniert vol
 
 *Beispielansicht des Dashboards mit fiktiven Daten.*
 
-<details>
-<summary>Weitere Ansichten</summary>
+## Weitere Ansichten
 
 ### Zertifikate
 
@@ -28,8 +27,6 @@ Die lokale Zertifikatsverwaltung ist der Kern des Projekts. Sie funktioniert vol
 ![Status der angeschlossenen Dienste](docs/images/systemstatus.png)
 
 Alle Ansichten verwenden fiktive Beispieldaten.
-
-</details>
 
 ## Funktionen
 
