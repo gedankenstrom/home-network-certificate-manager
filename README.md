@@ -4,9 +4,32 @@ Ein selbst gehosteter Zertifikatsmanager für Homelabs und private Netzwerke. Er
 
 Die lokale Zertifikatsverwaltung ist der Kern des Projekts. Sie funktioniert vollständig ohne Tailscale. Optional lassen sich ausgewählte Webdienste über **Externes HTTPS** mit Tailscale erreichbar machen.
 
-![Dashboard mit Übersicht der Dienstzertifikate, Vertrauensstelle und automatischen Erneuerung](docs/images/dashboard.png)
+![Dashboard mit Dienstzertifikaten, Vertrauensstelle, Erneuerung und externem HTTPS](docs/images/dashboard.png)
 
-*Beispielansicht des Dashboards.*
+*Beispielansicht des Dashboards mit fiktiven Daten.*
+
+<details>
+<summary>Weitere Ansichten</summary>
+
+### Zertifikate
+
+![Zertifikatsübersicht](docs/images/zertifikate.png)
+
+### Vertrauensstelle
+
+![Root- und Intermediate-CA](docs/images/vertrauensstelle.png)
+
+### Externes HTTPS
+
+![Private und öffentliche HTTPS-Freigaben](docs/images/externes-https.png)
+
+### Systemstatus
+
+![Status der angeschlossenen Dienste](docs/images/systemstatus.png)
+
+Alle Ansichten verwenden fiktive Beispieldaten.
+
+</details>
 
 ## Funktionen
 
