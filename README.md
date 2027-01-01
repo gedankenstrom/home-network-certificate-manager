@@ -6,7 +6,7 @@ Die lokale Zertifikatsverwaltung ist der Kern des Projekts. Sie funktioniert vol
 
 ![Dashboard mit Dienstzertifikaten, Vertrauensstelle, Erneuerung und externem HTTPS](docs/images/dashboard.png)
 
-*Beispielansicht des Dashboards mit fiktiven Daten.*
+*Dashboard mit Dienstzertifikaten, Vertrauensstelle, automatischer Erneuerung und optionalen HTTPS-Freigaben. Alle angezeigten Daten sind fiktiv.*
 
 ## Weitere Ansichten
 
